@@ -54,6 +54,10 @@ class AcaoAuditoria(models.TextChoices):
     TERMO_RECUSADO = "TERMO_RECUSADO", "Termo recusado ou revogado"
     # AKA-117: a resposta a um termo passou da validade e precisa ser renovada.
     TERMO_VENCIDO = "TERMO_VENCIDO", "Consentimento vencido"
+    # AKA-113: o administrador confirmou um incidente e o sistema avisou cada
+    # titular afetado por e-mail.
+    INCIDENTE_CONFIRMADO = "INCIDENTE_CONFIRMADO", "Incidente confirmado"
+    TITULARES_NOTIFICADOS = "TITULARES_NOTIFICADOS", "Titulares notificados"
 
 
 class EntidadeAuditoria(models.TextChoices):
@@ -62,6 +66,7 @@ class EntidadeAuditoria(models.TextChoices):
     HISTORICO_VALIDACAO = "HISTORICO_VALIDACAO", "Histórico de validação"
     USUARIO = "USUARIO", "Usuário"
     TERMO = "TERMO", "Termo"
+    INCIDENTE = "INCIDENTE", "Incidente de segurança"
 
 
 class LogAuditoria(LogImutavelMixin):

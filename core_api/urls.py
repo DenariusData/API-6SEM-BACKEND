@@ -15,6 +15,7 @@ from core_api.views import (
     exportar_dados_view,
     exportar_logs_auditoria_view,
     idiomas_view,
+    incidentes_view,
     login_view,
     logs_auditoria_view,
     meus_documentos_view,
@@ -70,6 +71,8 @@ urlpatterns = [
     # TERMOS E CONSENTIMENTO (AKA-109)
     # =====================================================
     path("termos/", termos_admin_view, name="termos_admin"),
+    # AKA-113: incidente confirmado e aviso aos titulares (só admin).
+    path("incidentes/", incidentes_view, name="incidentes"),
     path("auth/termos/", meus_termos_view, name="auth_termos"),
     path("auth/termos-pendentes/", termos_pendentes_view, name="auth_termos_pendentes"),
     path("auth/termos/aceite/", aceite_termos_view, name="auth_termos_aceite"),

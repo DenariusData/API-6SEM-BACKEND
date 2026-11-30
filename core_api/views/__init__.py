@@ -22,6 +22,7 @@ from core_api.views.document_views import (
     sugerir_tipo_view,
     upload_document_view,
 )
+from core_api.views.incidente_views import incidentes_view
 from core_api.views.opcoes_upload_views import (
     areas_view,
     idiomas_view,
@@ -48,6 +49,7 @@ from core_api.views.visualizacao_views import (
 )
 
 __all__ = [
+    "incidentes_view",
     "aceite_termos_view",
     "meus_termos_view",
     "termos_admin_view",

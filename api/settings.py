@@ -165,7 +165,9 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = "en-us"
 
-TIME_ZONE = "UTC"
+# Horário de Brasília: datas em e-mails (alertas, incidentes) e no admin.
+# O banco continua guardando em UTC (USE_TZ = True).
+TIME_ZONE = "America/Sao_Paulo"
 
 USE_I18N = True
 

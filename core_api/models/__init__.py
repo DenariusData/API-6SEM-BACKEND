@@ -11,6 +11,7 @@ from core_api.models.historico_validacao import (
     HistoricoImutavelError,
     HistoricoValidacao,
 )
+from core_api.models.incidente import AbrangenciaIncidente, IncidenteSeguranca
 from core_api.models.integridade_arquivo import IntegridadeArquivo
 from core_api.models.log_acesso import AcaoAcesso, LogAcesso
 from core_api.models.log_auditoria import (
@@ -34,6 +35,8 @@ from core_api.models.taxonomia import (
 from core_api.models.termo import AceiteTermo, Termo
 
 __all__ = [
+    "AbrangenciaIncidente",
+    "IncidenteSeguranca",
     "AceiteTermo",
     "Termo",
     "IntegridadeArquivo",

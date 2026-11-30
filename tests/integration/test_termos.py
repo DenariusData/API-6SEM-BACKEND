@@ -1,12 +1,15 @@
-"""Termos e consentimento (AKA-109).
+"""Termos e consentimento (AKA-109) e validade do consentimento (AKA-117).
 
 A migração 0015 cadastra 2 termos obrigatórios e 1 opcional. O bloqueio por
 termo pendente fica ligado nestes testes (nos outros, o conftest desliga).
 """
 
 import json
+import uuid
+from datetime import datetime, timedelta
 
 from django.test import Client, TestCase, override_settings
+from django.utils import timezone
 
 from core_api.models import AcaoAuditoria, AceiteTermo, LogAuditoria, Termo
 from core_api.services.auth.autenticacao import AuthService
@@ -214,3 +217,146 @@ class CadastroTermoTests(TermosBase):
 
         self.assertEqual(resposta.status_code, 400)
         self.assertEqual(resposta.json()["field"], "texto")
+
+
+class ValidadeTermoTests(TermosBase):
+    """AKA-117: cada termo tem validade em dias; resposta vencida volta a ser
+    pendência (obrigatório bloqueia, opcional só volta a aparecer)."""
+
+    def passar_dias(self, dias):
+        """Envelhece as respostas gravadas, como se tivessem `dias` de idade.
+        AceiteTermo é só de inclusão no save(); update() vai direto ao banco."""
+        AceiteTermo.objects.update(
+            criado_em=timezone.now() - timedelta(days=dias, minutes=1)
+        )
+
+    def preparar(self, validade_obrigatorio=365, validade_opcional=365):
+        Termo.objects.filter(obrigatorio=True).update(
+            validade_dias=validade_obrigatorio
+        )
+        Termo.objects.filter(obrigatorio=False).update(validade_dias=validade_opcional)
+        token = self.login()["token"]
+        self.aceitar_obrigatorios(token)
+        self.responder(token, [{"termo_id": self.opcional().id, "aceito": True}])
+        return token
+
+    def test_os_termos_do_seed_valem_365_dias(self):
+        self.assertEqual(
+            set(Termo.objects.values_list("validade_dias", flat=True)), {365}
+        )
+
+    def test_aceite_dentro_da_validade_nao_pede_de_novo(self):
+        token = self.preparar(validade_obrigatorio=30)
+        self.passar_dias(29)
+
+        self.assertIs(self.login()["termos_pendentes"], False)
+        self.assertEqual(
+            self.client.get("/api/documents/meus/", **self.auth(token)).status_code, 200
+        )
+
+    def test_obrigatorio_vencido_bloqueia_ate_aceitar_de_novo(self):
+        token = self.preparar(validade_obrigatorio=30, validade_opcional=3650)
+        self.passar_dias(30)
+
+        self.assertIs(self.login()["termos_pendentes"], True)
+        self.assertEqual(
+            self.client.get("/api/documents/meus/", **self.auth(token)).status_code, 403
+        )
+        pendentes = self.client.get(
+            "/api/auth/termos-pendentes/", **self.auth(token)
+        ).json()["termos"]
+        self.assertEqual(
+            {t["id"] for t in pendentes}, {t.id for t in self.obrigatorios()}
+        )
+        self.assertTrue(all(t["vencido"] for t in pendentes))
+
+        self.aceitar_obrigatorios(token)
+
+        self.assertEqual(
+            self.client.get("/api/documents/meus/", **self.auth(token)).status_code, 200
+        )
+        self.assertIs(self.login()["termos_pendentes"], False)
+
+    def test_opcional_vencido_volta_como_pendente_sem_bloquear(self):
+        token = self.preparar(validade_obrigatorio=3650, validade_opcional=30)
+        self.passar_dias(30)
+
+        pendentes = self.client.get(
+            "/api/auth/termos-pendentes/", **self.auth(token)
+        ).json()["termos"]
+
+        self.assertEqual([t["id"] for t in pendentes], [self.opcional().id])
+        self.assertEqual(
+            self.client.get("/api/documents/meus/", **self.auth(token)).status_code, 200
+        )
+
+    def test_meus_dados_mostra_ate_quando_cada_resposta_vale(self):
+        token = self.preparar(validade_obrigatorio=100)
+
+        meus = self.client.get("/api/auth/termos/", **self.auth(token)).json()["termos"]
+
+        obrigatorio = next(t for t in meus if t["obrigatorio"])
+        respondido = datetime.fromisoformat(obrigatorio["respondido_em"])
+        valido_ate = datetime.fromisoformat(obrigatorio["valido_ate"])
+        self.assertEqual(valido_ate - respondido, timedelta(days=100))
+        self.assertIs(obrigatorio["vencido"], False)
+        self.assertEqual(obrigatorio["validade_dias"], 100)
+
+    def test_login_registra_o_vencimento_no_log(self):
+        self.preparar(validade_obrigatorio=30, validade_opcional=3650)
+        self.passar_dias(30)
+
+        self.login()
+
+        vencidos = LogAuditoria.objects.filter(acao=AcaoAuditoria.TERMO_VENCIDO)
+        self.assertEqual(
+            sorted(int(r) for r in vencidos.values_list("registro_id", flat=True)),
+            sorted(t.id for t in self.obrigatorios()),
+        )
+        self.assertEqual(
+            set(vencidos.values_list("usuario_id", flat=True)),
+            {uuid.UUID(self.eng["id"])},
+        )
+
+    def test_admin_define_a_validade_no_cadastro(self):
+        token_admin = self.login("admin@akaer.com.br", "admin123")["token"]
+        self.aceitar_obrigatorios(token_admin)
+
+        resposta = self.client.post(
+            "/api/termos/",
+            data=json.dumps(
+                {
+                    "titulo": "Termo de Uso",
+                    "texto": "Texto",
+                    "versao": "9.0",
+                    "validade_dias": 180,
+                }
+            ),
+            content_type="application/json",
+            **self.auth(token_admin),
+        )
+
+        self.assertEqual(resposta.status_code, 201, resposta.content)
+        self.assertEqual(resposta.json()["termo"]["validade_dias"], 180)
+
+    def test_validade_fora_do_intervalo_e_recusada(self):
+        token_admin = self.login("admin@akaer.com.br", "admin123")["token"]
+        self.aceitar_obrigatorios(token_admin)
+
+        for invalida in (0, -5, 3651, "30", True, 1.5):
+            with self.subTest(validade=invalida):
+                resposta = self.client.post(
+                    "/api/termos/",
+                    data=json.dumps(
+                        {
+                            "titulo": "Novo",
+                            "texto": "Texto",
+                            "versao": "1.0",
+                            "validade_dias": invalida,
+                        }
+                    ),
+                    content_type="application/json",
+                    **self.auth(token_admin),
+                )
+                self.assertEqual(resposta.status_code, 400)
+                self.assertEqual(resposta.json()["field"], "validade_dias")

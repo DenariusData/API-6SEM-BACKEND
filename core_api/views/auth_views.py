@@ -73,6 +73,8 @@ def login_view(request):
 
     token = generate_token(user)
     # AKA-109: o front só mostra a tela de termos se houver pendência.
+    # AKA-117: resposta vencida também é pendência, e fica registrada no log.
+    termos.registrar_vencidos(user["id"])
     user["termos_pendentes"] = termos.pendentes(user["id"]).exists()
 
     return JsonResponse(

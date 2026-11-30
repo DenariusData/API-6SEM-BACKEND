@@ -52,6 +52,8 @@ class AcaoAuditoria(models.TextChoices):
     # AKA-109: resposta do usuário a um termo (aceite, recusa ou revogação).
     TERMO_ACEITO = "TERMO_ACEITO", "Termo aceito"
     TERMO_RECUSADO = "TERMO_RECUSADO", "Termo recusado ou revogado"
+    # AKA-117: a resposta a um termo passou da validade e precisa ser renovada.
+    TERMO_VENCIDO = "TERMO_VENCIDO", "Consentimento vencido"
 
 
 class EntidadeAuditoria(models.TextChoices):

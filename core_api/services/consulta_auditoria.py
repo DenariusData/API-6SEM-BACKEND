@@ -13,11 +13,12 @@ Filtros (todos opcionais e combináveis):
   - de / ate: datas AAAA-MM-DD, inclusivas, no horário de Brasília;
   - acao: código de uma ação de qualquer das duas trilhas.
 
-O log guarda só o uuid (AKA-80). O nome é buscado em credenciais_db na hora
-de exibir, numa consulta por página (ou por lote, na exportação). Usuário
-excluído aparece como "Usuário removido". Linha sem usuário aparece como
+O log guarda só o uuid (AKA-80) e a consulta mostra só o uuid (AKA-116,
+pedido do professor na apresentação de LGPD): a auditoria não busca nome nem
+e-mail em credenciais_db, então não volta a cruzar os dois bancos. Usuário
+excluído aparece pelo id, como os demais. Linha sem usuário traz um rótulo:
 "Não identificado" quando é login com e-mail inexistente (alguém tentou
-entrar) e como "Sistema" nas demais, que são ações automáticas (como o
+entrar) e "Sistema" nas demais, que são ações automáticas (como o
 processamento do documento para a IA depois da aprovação).
 
 Só leitura: nada aqui altera o log, que de qualquer forma é só de inclusão.
@@ -39,12 +40,7 @@ from core_api.models import (
     LogAcesso,
     LogAuditoria,
 )
-from core_api.services.consulta_documentos import (
-    USUARIO_REMOVIDO,
-    ParametroInvalido,
-    nomes_dos_usuarios,
-    paginar,
-)
+from core_api.services.consulta_documentos import ParametroInvalido, paginar
 
 FUSO_LEITURA = ZoneInfo("America/Sao_Paulo")
 
@@ -58,7 +54,7 @@ ROTULOS_ENTIDADE = dict(EntidadeAuditoria.choices)
 ORIGEM_AUDITORIA = "auditoria"
 ORIGEM_ACESSO = "acesso"
 
-# Tamanho do lote da exportação: os nomes são buscados uma vez por lote.
+# Tamanho do lote de leitura da exportação.
 LOTE_EXPORTACAO = 500
 
 # Colunas do UNION. Todas são anotações, definidas na mesma ordem nos dois
@@ -180,22 +176,22 @@ def _sem_prefixo(linha):
     return {c: linha[f"l_{c}"] for c in COLUNAS}
 
 
-def _nome(usuario_id, nomes, acao=None):
-    if usuario_id is None:
-        return SEM_USUARIO if acao == AcaoAuditoria.LOGIN_FALHOU else SISTEMA
-    return nomes.get(usuario_id, USUARIO_REMOVIDO)
+def _rotulo_sem_usuario(usuario_id, acao):
+    """Rótulo da linha sem usuário; None quando a linha tem o id."""
+    if usuario_id is not None:
+        return None
+    return SEM_USUARIO if acao == AcaoAuditoria.LOGIN_FALHOU else SISTEMA
 
 
 def serializar(linhas):
-    """Linhas da página prontas para o JSON, com os nomes buscados uma vez."""
+    """Linhas prontas para o JSON. Só o uuid identifica quem fez a ação."""
     linhas = [_sem_prefixo(linha) for linha in linhas]
-    nomes = nomes_dos_usuarios(linha["usuario_id"] for linha in linhas)
     return [
         {
             "id": f"{linha['origem']}-{linha['id']}",
             "criado_em": linha["criado_em"].isoformat(),
             "usuario_id": str(linha["usuario_id"]) if linha["usuario_id"] else None,
-            "usuario_nome": _nome(linha["usuario_id"], nomes, linha["acao"]),
+            "usuario_rotulo": _rotulo_sem_usuario(linha["usuario_id"], linha["acao"]),
             "acao": linha["acao"],
             "acao_rotulo": ROTULOS_ACAO.get(linha["acao"], linha["acao"]),
             "entidade": linha["entidade"],
@@ -222,7 +218,6 @@ def listar(params) -> dict:
 # -- exportação CSV ----------------------------------------------------
 CABECALHO_CSV = (
     "Data/hora (Brasília)",
-    "Usuário",
     "ID do usuário",
     "Ação",
     "Entidade",
@@ -262,8 +257,7 @@ def exportar_csv(params) -> tuple[bytes, str]:
         escritor.writerow(
             [
                 momento.strftime("%d/%m/%Y %H:%M:%S"),
-                _celula(item["usuario_nome"]),
-                item["usuario_id"] or "",
+                item["usuario_id"] or item["usuario_rotulo"],
                 _celula(item["acao_rotulo"]),
                 _celula(item["entidade_rotulo"]),
                 _celula(item["registro_id"]),

@@ -5,7 +5,8 @@ Testes da consulta do log de auditoria (AKA-81, RF29):
     GET /api/auditoria/logs/exportar/?usuario=&de=&ate=&acao=
 
 Um bloco por critério de aceite: permissão (só ADMINISTRADOR), lista
-(ordem, nomes, paginação, as duas trilhas), filtros e exportação CSV.
+(ordem, só o id do usuário, paginação, as duas trilhas), filtros e exportação
+CSV. A auditoria mostra o uuid, nunca o nome (AKA-116).
 
 O log é só de inclusão (AKA-80), então a data de cada linha é escolhida
 adiantando o relógio na hora de gravar, nunca alterando o criado_em.
@@ -17,7 +18,9 @@ import uuid
 from datetime import datetime, timezone
 from unittest import mock
 
+from django.db import connections
 from django.test import Client, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 
 from core_api.models import (
     AcaoAcesso,
@@ -158,22 +161,45 @@ class ListaTests(ConsultaAuditoriaBase):
         self.assertEqual(resultados[1]["acao_rotulo"], "Login falhou")
         self.assertEqual(acesso["criado_em"], "2026-11-12T12:00:00+00:00")
 
-    def test_nome_vem_das_credenciais_e_removido_ou_sem_usuario(self):
+    def test_mostra_so_o_id_e_rotulo_quando_nao_ha_usuario(self):
+        excluido = uuid.uuid4()
         self.acao(em(2026, 11, 10, 3), self.eng["id"])
-        self.acao(em(2026, 11, 10, 2), uuid.uuid4())  # usuário excluído
+        self.acao(em(2026, 11, 10, 2), excluido)  # usuário excluído
         self.acao(em(2026, 11, 10, 1), None, AcaoAuditoria.LOGIN_FALHOU)
         self.acao(em(2026, 11, 10, 0), None, AcaoAuditoria.ATUALIZADO)
 
-        nomes = [r["usuario_nome"] for r in self.listar()["results"]]
+        resultados = self.listar()["results"]
 
         self.assertEqual(
-            nomes,
-            ["Edu Engenharia", "Usuário removido", "Não identificado", "Sistema"],
+            [(r["usuario_id"], r["usuario_rotulo"]) for r in resultados],
+            [
+                (self.eng["id"], None),
+                (str(excluido), None),
+                (None, "Não identificado"),
+                (None, "Sistema"),
+            ],
         )
+        self.assertNotIn("usuario_nome", resultados[0])
 
-    def test_resposta_nao_traz_email(self):
+    def test_resposta_nao_traz_nome_nem_email(self):
         self.acao(em(2026, 11, 10), self.eng["id"])
-        self.assertNotIn("@", self.get().content.decode())
+        conteudo = self.get().content.decode()
+        self.assertNotIn("@", conteudo)
+        self.assertNotIn("Edu Engenharia", conteudo)
+
+    def test_consulta_nao_acessa_o_banco_de_credenciais(self):
+        self.acao(em(2026, 11, 10), self.eng["id"])
+        self.acesso(em(2026, 11, 10), self.eng["id"])
+
+        with CaptureQueriesContext(connections["credenciais_db"]) as consultas:
+            self.get()
+            self.get(URL_CSV)
+
+        # O token é validado sem ir ao banco; a lista e o CSV só leem o log.
+        self.assertEqual(
+            [q["sql"] for q in consultas.captured_queries if "usuario" in q["sql"]],
+            [],
+        )
 
     def test_paginada_de_20_em_20(self):
         for minuto in range(25):
@@ -300,7 +326,6 @@ class ExportacaoCsvTests(ConsultaAuditoriaBase):
             cabecalho,
             [
                 "Data/hora (Brasília)",
-                "Usuário",
                 "ID do usuário",
                 "Ação",
                 "Entidade",
@@ -310,17 +335,17 @@ class ExportacaoCsvTests(ConsultaAuditoriaBase):
         self.assertEqual(len(dados), 25)
         # Mais recente primeiro, no horário de Brasília (15:24 UTC = 12:24).
         self.assertEqual(
-            dados[0][:5],
+            dados[0],
             [
                 "10/11/2026 12:24:00",
-                "Edu Engenharia",
                 self.eng["id"],
                 "Login",
                 "Usuário",
+                "",
             ],
         )
 
-    def test_csv_traz_acessos_e_usuario_removido(self):
+    def test_csv_traz_acessos_e_usuario_excluido_pelo_id(self):
         doc = uuid.uuid4()
         removido = uuid.uuid4()
         self.acesso(em(2026, 11, 10), removido, doc)
@@ -332,7 +357,6 @@ class ExportacaoCsvTests(ConsultaAuditoriaBase):
             [
                 [
                     "10/11/2026 09:00:00",
-                    "Usuário removido",
                     str(removido),
                     "Visualização",
                     "Documento",
@@ -341,10 +365,13 @@ class ExportacaoCsvTests(ConsultaAuditoriaBase):
             ],
         )
 
-    def test_nome_que_parece_formula_nao_vira_formula_no_excel(self):
+    def test_csv_nao_traz_o_nome_do_usuario(self):
         malicioso, _ = self.usuario('=HYPERLINK("http://x","clique")', "ENGENHARIA")
         self.acao(em(2026, 11, 10), malicioso["id"])
+        self.acao(em(2026, 11, 10, 11), None, AcaoAuditoria.ATUALIZADO)
 
-        _, (_, *dados) = self.csv(usuario=malicioso["id"])
+        resposta, (_, *dados) = self.csv()
 
-        self.assertEqual(dados[0][1], '\'=HYPERLINK("http://x","clique")')
+        self.assertNotIn("HYPERLINK", resposta.content.decode())
+        self.assertIn(malicioso["id"], [linha[1] for linha in dados])
+        self.assertIn("Sistema", [linha[1] for linha in dados])

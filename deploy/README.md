@@ -178,6 +178,30 @@ administrador por e-mail se muitos arquivos mudarem ou sumirem de uma vez
 Ajuste o caminho para onde o back está instalado. Para o e-mail sair de
 verdade, configure `EMAIL_BACKEND` e as variáveis `EMAIL_*` no `.env`.
 
+## Restaurar backup sem trazer de volta quem foi excluído (AKA-119)
+
+Quem pediu a exclusão da conta (LGPD art. 18, VI) não pode voltar com um
+backup antigo. Cada exclusão guarda o uuid em dois lugares: no log de
+auditoria e no arquivo `EXCLUSOES_ARQUIVO` (o `instalar-vm.sh` usa
+`/opt/akavision/lgpd/exclusoes.txt`, fora do volume dos bancos; não inclua
+essa pasta no backup dos bancos e não a apague ao restaurar).
+
+Depois de restaurar o backup de qualquer um dos bancos, **antes de liberar o
+sistema**:
+
+```bash
+cd /opt/akavision/backend
+sudo -u deploy .venv/bin/python manage.py reaplicar_exclusoes --simular   # mostra quantos voltaram
+sudo -u deploy .venv/bin/python manage.py reaplicar_exclusoes             # apaga de novo
+```
+
+O comando apaga de novo o usuário em `credenciais_db` e refaz a limpeza do
+banco de negócio (perguntas à IA, permissões, dados do perfil). Cada titular
+apagado de novo vai para o log de auditoria. Rodar duas vezes não muda nada.
+
+Quem quiser voltar a usar o sistema depois de excluído faz um cadastro novo,
+com outro id: nada da conta antiga é recuperado.
+
 ## Comandos úteis na VM
 
 ```bash

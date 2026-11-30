@@ -3,7 +3,9 @@ Termos e consentimento (AKA-109).
 
 Regras:
 - Um termo está pendente para o usuário quando ele ainda não respondeu à
-  versão ativa (nova versão = novo registro, então volta a ficar pendente).
+  versão ativa (nova versão = novo registro, então volta a ficar pendente)
+  ou quando a última resposta venceu (AKA-117): cada termo tem validade em
+  dias, contada da data da resposta.
 - Obrigatório só pode ser aceito: recusar um obrigatório é sair do sistema,
   o que o front faz voltando ao login.
 - Opcional pode ser aceito, recusado e revogado depois, sem bloquear o acesso.
@@ -11,8 +13,20 @@ Regras:
   para o log de auditoria. O cadastro de termo também.
 """
 
+from datetime import timedelta
+
 from django.db import transaction
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import (
+    DateTimeField,
+    DurationField,
+    ExpressionWrapper,
+    F,
+    OuterRef,
+    Q,
+    Subquery,
+    Value,
+)
+from django.utils import timezone
 
 from core_api.models import (
     AcaoAuditoria,
@@ -20,6 +34,7 @@ from core_api.models import (
     EntidadeAuditoria,
     Termo,
 )
+from core_api.models.termo import VALIDADE_MAXIMA_DIAS, VALIDADE_PADRAO_DIAS
 from core_api.services.auditoria import registrar_acao
 
 TITULO_MAXIMO = 150
@@ -37,26 +52,55 @@ def _ativos():
 
 
 def _com_ultima_resposta(qs, usuario_id):
+    """Anota a última resposta do usuário, quando foi dada e até quando vale."""
     ultima = AceiteTermo.objects.filter(usuario_id=usuario_id, termo=OuterRef("pk"))
+    um_dia = Value(timedelta(days=1), output_field=DurationField())
     return qs.annotate(
         ultima_resposta=Subquery(ultima.values("aceito")[:1]),
         respondido_em=Subquery(ultima.values("criado_em")[:1]),
+    ).annotate(
+        valido_ate=ExpressionWrapper(
+            F("respondido_em") + F("validade_dias") * um_dia,
+            output_field=DateTimeField(),
+        )
     )
+
+
+def _sem_resposta_valida():
+    """Nunca respondeu (NULL) ou a resposta já venceu."""
+    return Q(ultima_resposta__isnull=True) | Q(valido_ate__lte=timezone.now())
 
 
 def pendentes(usuario_id):
-    """Termos ativos que o usuário ainda não respondeu na versão atual."""
+    """Termos ativos sem resposta válida: nunca respondidos na versão atual
+    ou com a última resposta vencida."""
+    return _com_ultima_resposta(_ativos(), usuario_id).filter(_sem_resposta_valida())
+
+
+def vencidos(usuario_id):
+    """Termos ativos que o usuário respondeu, mas cuja resposta venceu."""
     return _com_ultima_resposta(_ativos(), usuario_id).filter(
-        ultima_resposta__isnull=True
+        ultima_resposta__isnull=False, valido_ate__lte=timezone.now()
     )
 
 
+def registrar_vencidos(usuario_id) -> int:
+    """Grava no log um TERMO_VENCIDO por termo vencido (chamado no login)."""
+    lista = list(vencidos(usuario_id))
+    for termo in lista:
+        registrar_acao(
+            usuario_id, AcaoAuditoria.TERMO_VENCIDO, EntidadeAuditoria.TERMO, termo.id
+        )
+    return len(lista)
+
+
 def tem_obrigatorio_pendente(usuario_id) -> bool:
-    """Obrigatório sem resposta OU cuja última resposta não foi de aceite."""
+    """Obrigatório sem resposta, com resposta vencida OU cuja última resposta
+    não foi de aceite."""
     return (
         _com_ultima_resposta(_ativos().filter(obrigatorio=True), usuario_id)
         # exclude(ultima_resposta=True) deixaria de fora o NULL (sem resposta).
-        .filter(Q(ultima_resposta__isnull=True) | Q(ultima_resposta=False))
+        .filter(_sem_resposta_valida() | Q(ultima_resposta=False))
         .exists()
     )
 
@@ -73,13 +117,20 @@ def serializar(termo, com_resposta=False) -> dict:
         "texto": termo.texto,
         "versao": termo.versao,
         "obrigatorio": termo.obrigatorio,
+        "validade_dias": termo.validade_dias,
         "ativo": termo.ativo,
         "criado_em": termo.criado_em.isoformat(),
     }
+    # Pendentes e "Meus dados" vêm anotados com a última resposta: o front
+    # mostra até quando ela vale e avisa quando a pendência é de renovação.
+    if hasattr(termo, "respondido_em"):
+        respondido = termo.respondido_em
+        valido_ate = getattr(termo, "valido_ate", None)
+        item["respondido_em"] = respondido.isoformat() if respondido else None
+        item["valido_ate"] = valido_ate.isoformat() if valido_ate else None
+        item["vencido"] = bool(valido_ate and valido_ate <= timezone.now())
     if com_resposta:
         item["aceito"] = getattr(termo, "ultima_resposta", None)
-        respondido = getattr(termo, "respondido_em", None)
-        item["respondido_em"] = respondido.isoformat() if respondido else None
     return item
 
 
@@ -128,6 +179,7 @@ def cadastrar(admin_id, dados) -> Termo:
     texto = (dados.get("texto") or "").strip()
     versao = (dados.get("versao") or "").strip()
     obrigatorio = dados.get("obrigatorio", True)
+    validade = dados.get("validade_dias", VALIDADE_PADRAO_DIAS)
     if not titulo or len(titulo) > TITULO_MAXIMO:
         raise DadosInvalidos(
             f"Informe o título (até {TITULO_MAXIMO} caracteres).", "titulo"
@@ -140,6 +192,15 @@ def cadastrar(admin_id, dados) -> Termo:
         )
     if not isinstance(obrigatorio, bool):
         raise DadosInvalidos("Informe se o termo é obrigatório.", "obrigatorio")
+    if (
+        isinstance(validade, bool)
+        or not isinstance(validade, int)
+        or not 1 <= validade <= VALIDADE_MAXIMA_DIAS
+    ):
+        raise DadosInvalidos(
+            f"Informe a validade em dias (de 1 a {VALIDADE_MAXIMA_DIAS}).",
+            "validade_dias",
+        )
 
     with transaction.atomic():
         anteriores = _ativos().filter(titulo__iexact=titulo)
@@ -151,6 +212,7 @@ def cadastrar(admin_id, dados) -> Termo:
             texto=texto,
             versao=versao,
             obrigatorio=obrigatorio,
+            validade_dias=validade,
             ativo=True,
             criado_por_id=admin_id,
         )

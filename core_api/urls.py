@@ -12,6 +12,7 @@ from core_api.views import (
     confirmar_email_view,
     detalhe_documento_view,
     devolver_documento_view,
+    excerpt_highlight_view,
     exportar_dados_view,
     exportar_logs_auditoria_view,
     idiomas_view,
@@ -189,5 +190,10 @@ urlpatterns = [
         "documents/<uuid:documento_id>/paginas/<int:numero>/",
         pagina_documento_view,
         name="document_pagina",
+    ),
+    path(
+        "documents/<uuid:documento_id>/paginas/<int:numero>/highlight/",
+        excerpt_highlight_view,
+        name="document_page_highlight",
     ),
 ]

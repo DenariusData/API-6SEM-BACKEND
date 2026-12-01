@@ -28,7 +28,8 @@ from core_api.models import (
 )
 from core_api.services import alertas
 from core_api.services.auditoria import registrar_acao
-from credenciais.models import Papel, Usuario
+from core_api.services.auth import exclusao_conta
+from credenciais.models import ExclusaoTitular, Papel, Usuario
 
 MAX_TENTATIVAS_LOGIN = 5
 MINUTOS_BLOQUEIO = 15
@@ -171,6 +172,14 @@ class AuthService:
             return None, erro
         return cls._compor_usuario(usuario), None
 
+    @staticmethod
+    def _foi_excluido(usuario: Usuario) -> bool:
+        return (
+            ExclusaoTitular.objects.using("credenciais_db")
+            .filter(usuario_id=usuario.id)
+            .exists()
+        )
+
     @classmethod
     def _verificar_credenciais(
         cls, email: str, senha: str
@@ -179,6 +188,12 @@ class AuthService:
         falha. O usuario vem junto na falha para o log saber de quem foi."""
         usuario = cls.find_by_email(email)
         if usuario is None:
+            return None, ERRO_CREDENCIAIS_INVALIDAS
+
+        if cls._foi_excluido(usuario):
+            # Voltou com um backup restaurado (AKA-119): apaga de novo e recusa,
+            # mesmo que ninguém tenha rodado o reaplicar_exclusoes ainda.
+            exclusao_conta.reaplicar_exclusao(usuario.id, voltou=True)
             return None, ERRO_CREDENCIAIS_INVALIDAS
 
         if usuario.esta_bloqueado:

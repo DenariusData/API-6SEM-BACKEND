@@ -134,3 +134,31 @@ class Usuario(models.Model):
                 "ultimo_login_em",
             ],
         )
+
+
+class ExclusaoTitular(models.Model):
+    """
+    Titulares excluídos (AKA-119): só o uuid e quando foi excluído.
+
+    Vive no próprio banco de credenciais e é gravada na mesma transação que
+    apaga o usuário. Duas regras do banco (migration 0004) usam esta tabela:
+
+    - o trigger `trg_usuario_excluido` recusa, em silêncio, qualquer INSERT em
+      `usuario` de um id listado aqui (restauração de backup só com dados);
+    - a função `aplicar_exclusoes_credenciais()` apaga de `usuario` quem
+      estiver listado aqui (restauração completa, em que o trigger só nasce
+      depois dos dados).
+
+    Só inclusão: UPDATE e DELETE são recusados pelo banco. Ao restaurar um
+    backup sobre um banco que já existe, o pg_restore pula esta tabela (lista
+    com `-L`, ver deploy/README.md), para ela não voltar a um estado antigo.
+    """
+
+    usuario_id = models.UUIDField(primary_key=True)
+    excluido_em = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        app_label = "credenciais"
+        db_table = "exclusao_titular"
+        verbose_name = "Exclusão de titular"
+        verbose_name_plural = "Exclusões de titulares"

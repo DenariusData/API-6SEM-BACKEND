@@ -16,23 +16,20 @@ o uuid, o que fica lá continua íntegro, mas deixa de identificar alguém:
 A própria exclusão vai para o log de auditoria, só com os ids.
 
 Backup (AKA-119): restaurar um backup antigo traria de volta quem já foi
-excluído. Por isso o id excluído fica registrado em dois lugares, só o uuid:
-o próprio log de auditoria (ação EXCLUIDO, entidade USUARIO) e, se
-`EXCLUSOES_ARQUIVO` estiver configurado, uma linha num arquivo guardado fora
-dos backups dos bancos. Depois de restaurar um backup, o comando
-`python manage.py reaplicar_exclusoes` apaga de novo todos esses ids.
+excluído. Por isso o uuid excluído é gravado, na mesma transação que apaga o
+usuário, na tabela `exclusao_titular` do próprio banco de credenciais (só o
+uuid e a data). O banco impõe a regra: um trigger recusa a volta desse id e a
+função `aplicar_exclusoes_credenciais()` apaga de novo quem voltou numa
+restauração completa. O log de auditoria (ação EXCLUIDO) guarda o mesmo id no
+banco de negócio, e o comando `python manage.py reaplicar_exclusoes` junta as
+duas listas e refaz também a limpeza do banco de negócio.
 
 Limite conhecido: um token já emitido para o usuário excluído continua
 válido até expirar (JWT_EXP_MINUTES). As rotas que leem o usuário respondem
 404, e o login deixa de funcionar na hora.
 """
 
-import logging
-from pathlib import Path
-
-from django.conf import settings
 from django.db import transaction
-from django.utils import timezone
 
 from core_api.models import (
     AcaoAuditoria,
@@ -42,11 +39,9 @@ from core_api.models import (
     UsuarioPermissaoArea,
 )
 from core_api.services.auditoria import registrar_acao
-from credenciais.models import Usuario
+from credenciais.models import ExclusaoTitular, Usuario
 
 AVATAR_PADRAO = "/avatars/default.png"
-
-logger = logging.getLogger(__name__)
 
 
 class UsuarioNaoEncontrado(Exception):
@@ -85,6 +80,7 @@ def excluir_conta(usuario_id, excluido_por_id) -> None:
         transaction.atomic(using="credenciais_db"),
     ):
         descaracterizar_negocio(alvo)
+        ExclusaoTitular.objects.using("credenciais_db").get_or_create(usuario_id=alvo)
         usuario.delete(using="credenciais_db")
         registrar_acao(
             excluido_por_id,
@@ -92,7 +88,6 @@ def excluir_conta(usuario_id, excluido_por_id) -> None:
             EntidadeAuditoria.USUARIO,
             usuario_id,
         )
-    anotar_exclusao(alvo)
 
 
 def descaracterizar_negocio(usuario_id) -> bool:
@@ -114,17 +109,28 @@ def descaracterizar_negocio(usuario_id) -> bool:
     return bool(perguntas or permissoes or perfis)
 
 
-def anotar_exclusao(usuario_id) -> None:
-    """Acrescenta o uuid excluído ao arquivo de exclusões (AKA-119), se
-    configurado. O arquivo fica fora dos backups dos bancos: se os dois forem
-    restaurados, o log também volta no tempo, mas o arquivo não. Só o uuid e a
-    data: nada que identifique a pessoa."""
-    caminho = (getattr(settings, "EXCLUSOES_ARQUIVO", "") or "").strip()
-    if not caminho:
-        return
-    try:
-        with Path(caminho).open("a", encoding="utf-8") as arquivo:
-            arquivo.write(f"{usuario_id};{timezone.now().isoformat()}\n")
-    except OSError:
-        # A exclusão já aconteceu; o log de auditoria também guarda o id.
-        logger.exception("Não foi possível anotar a exclusão em %s.", caminho)
+def reaplicar_exclusao(usuario_id, voltou: bool) -> bool:
+    """Apaga de novo um titular já excluído (AKA-119): a linha em credenciais_db,
+    se ela voltou com um backup, e a limpeza do banco de negócio. Garante o
+    uuid em `exclusao_titular` (uma exclusão antiga, só no log, entra na lista).
+    Devolve True se algo foi apagado ou limpo, e só então vai para o log."""
+    with (
+        transaction.atomic(using="default"),
+        transaction.atomic(using="credenciais_db"),
+    ):
+        ExclusaoTitular.objects.using("credenciais_db").get_or_create(
+            usuario_id=usuario_id
+        )
+        negocio = descaracterizar_negocio(usuario_id)
+        if voltou:
+            Usuario.objects.using("credenciais_db").filter(id=usuario_id).delete()
+        if voltou or negocio:
+            registrar_acao(
+                None,
+                AcaoAuditoria.EXCLUIDO,
+                EntidadeAuditoria.USUARIO,
+                usuario_id,
+                campos=["reaplicado_apos_backup"],
+            )
+            return True
+    return False

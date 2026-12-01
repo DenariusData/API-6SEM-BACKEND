@@ -144,11 +144,6 @@ ENV
     definir_env OLLAMA_URL "http://localhost:11434"
     definir_env GUNICORN_BIND "127.0.0.1:8000"
   fi
-  # AKA-119: uuids das contas excluídas, fora do volume dos bancos, para
-  # reaplicar as exclusões depois de restaurar um backup.
-  install -d -o deploy -g deploy -m 700 "$BASE/lgpd"
-  grep -q "^EXCLUSOES_ARQUIVO=" "$BACK/.env" ||
-    echo "EXCLUSOES_ARQUIVO=$BASE/lgpd/exclusoes.txt" >> "$BACK/.env"
 
   passo "Bancos (Docker, só em 127.0.0.1)"
   systemctl enable --now docker

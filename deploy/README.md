@@ -178,16 +178,57 @@ administrador por e-mail se muitos arquivos mudarem ou sumirem de uma vez
 Ajuste o caminho para onde o back está instalado. Para o e-mail sair de
 verdade, configure `EMAIL_BACKEND` e as variáveis `EMAIL_*` no `.env`.
 
-## Restaurar backup sem trazer de volta quem foi excluído (AKA-119)
+## Backup e restauração sem trazer de volta quem foi excluído (AKA-119)
 
 Quem pediu a exclusão da conta (LGPD art. 18, VI) não pode voltar com um
-backup antigo. Cada exclusão guarda o uuid em dois lugares: no log de
-auditoria e no arquivo `EXCLUSOES_ARQUIVO` (o `instalar-vm.sh` usa
-`/opt/akavision/lgpd/exclusoes.txt`, fora do volume dos bancos; não inclua
-essa pasta no backup dos bancos e não a apague ao restaurar).
+backup antigo. A regra fica no próprio banco, sem arquivo fora dele:
 
-Depois de restaurar o backup de qualquer um dos bancos, **antes de liberar o
-sistema**:
+- Cada exclusão grava o uuid (só ele e a data) na tabela `exclusao_titular`
+  do banco de credenciais, na mesma transação que apaga o usuário. O banco
+  recusa `UPDATE` e `DELETE` nessa tabela.
+- Um **trigger** em `usuario` barra a volta de qualquer uuid dessa tabela
+  (`pg_restore --data-only`, `INSERT` direto, ORM).
+- A **função** `aplicar_exclusoes_credenciais()` apaga de `usuario` quem estiver
+  na tabela. Ela cobre a restauração completa (`--clean`), em que o `pg_dump`
+  só recria o trigger depois de carregar os dados.
+- O log de auditoria (ação `EXCLUIDO`, no banco de negócio) guarda o mesmo uuid.
+  O comando `reaplicar_exclusoes` junta a tabela e o log e refaz também a
+  limpeza do banco de negócio.
+- Se alguém voltar mesmo assim, o **login** dele apaga a conta de novo e é
+  recusado.
+
+### Backup
+
+Backup normal do PostgreSQL, dos dois bancos (nada de especial):
+
+```bash
+docker exec credenciais-postgres pg_dump -U credenciais -Fc -f /tmp/credenciais.dump credenciais
+docker exec rag-postgres pg_dump -U rag -Fc -f /tmp/rag.dump rag
+docker cp credenciais-postgres:/tmp/credenciais.dump ./credenciais-$(date +%F).dump
+docker cp rag-postgres:/tmp/rag.dump ./rag-$(date +%F).dump
+```
+
+### Restaurar o banco de credenciais (sobre um banco que já existe)
+
+A tabela `exclusao_titular` **não pode voltar a um estado antigo**, por isso o
+`pg_restore` pula essa tabela por uma lista (`-L`). Pare o backend antes e só
+libere depois do último passo:
+
+```bash
+docker cp ./credenciais-AAAA-MM-DD.dump credenciais-postgres:/tmp/credenciais.dump
+docker exec credenciais-postgres sh -c "pg_restore -l /tmp/credenciais.dump | grep -v exclusao_titular > /tmp/lista.txt"
+docker exec credenciais-postgres pg_restore -U credenciais -d credenciais --clean --if-exists -L /tmp/lista.txt /tmp/credenciais.dump
+docker exec credenciais-postgres psql -U credenciais -d credenciais -c "SELECT aplicar_exclusoes_credenciais();"
+```
+
+O `SELECT` mostra quantos titulares voltaram com o backup e foram apagados de
+novo. Rodar de novo devolve 0.
+
+### Restaurar o banco de negócio
+
+Restaure o `rag.dump` com `pg_restore --clean --if-exists` e depois refaça a
+limpeza dos dados dos titulares excluídos (perguntas à IA, permissões, dados do
+perfil):
 
 ```bash
 cd /opt/akavision/backend
@@ -195,9 +236,18 @@ sudo -u deploy .venv/bin/python manage.py reaplicar_exclusoes --simular   # most
 sudo -u deploy .venv/bin/python manage.py reaplicar_exclusoes             # apaga de novo
 ```
 
-O comando apaga de novo o usuário em `credenciais_db` e refaz a limpeza do
-banco de negócio (perguntas à IA, permissões, dados do perfil). Cada titular
-apagado de novo vai para o log de auditoria. Rodar duas vezes não muda nada.
+Cada titular apagado de novo vai para o log de auditoria. Rodar duas vezes não
+muda nada.
+
+### Restaurar num banco novo e vazio
+
+Em um servidor novo não há tabela a proteger: restaure o dump inteiro, sem o
+`-L`. A tabela `exclusao_titular` volta com o backup, e o trigger e a função já
+valem. Em seguida rode o `reaplicar_exclusoes`, que completa a lista com o log.
+
+Limite: se os **dois** bancos forem restaurados sem o `-L`, a tabela e o log
+voltam ao mesmo ponto antigo e perdem as exclusões mais recentes. Sempre pule a
+tabela ao restaurar sobre um banco que já existe.
 
 Quem quiser voltar a usar o sistema depois de excluído faz um cadastro novo,
 com outro id: nada da conta antiga é recuperado.

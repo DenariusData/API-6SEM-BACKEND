@@ -3,12 +3,17 @@ Reaplica as exclusões de conta depois de restaurar um backup (AKA-119).
 
 Restaurar um backup antigo do `credenciais_db` traria de volta o nome, o
 e-mail e a senha de quem já pediu a exclusão (LGPD art. 18, VI). Este comando
-apaga de novo cada um desses titulares.
+apaga de novo cada um desses titulares e refaz a limpeza do banco de negócio.
 
-De onde vêm os ids excluídos (só uuids):
-  - log de auditoria do banco de negócio: ação EXCLUIDO, entidade USUARIO;
-  - arquivo de exclusões (`EXCLUSOES_ARQUIVO` ou --arquivo), que fica fora
-    dos backups e cobre o caso de os dois bancos serem restaurados.
+De onde vêm os ids excluídos (só uuids), dois lugares no banco:
+  - tabela `exclusao_titular` do `credenciais_db` (o backup deixa essa tabela
+    de fora, então ela não volta no tempo);
+  - log de auditoria do banco de negócio: ação EXCLUIDO, entidade USUARIO
+    (cobre exclusões anteriores à tabela e o caso de só o credenciais_db
+    ter sido restaurado).
+
+Os ids do log que ainda não estão na tabela entram nela, para o trigger e a
+função do banco (migration credenciais 0004) valerem para eles também.
 
 Para cada id: apaga o usuário em credenciais_db, se ele voltou, e refaz a
 limpeza do banco de negócio (perguntas, permissões, dados do perfil). Cada
@@ -21,16 +26,12 @@ Uso, logo depois de restaurar o backup e antes de liberar o sistema:
 """
 
 import uuid
-from pathlib import Path
 
-from django.conf import settings
-from django.core.management.base import BaseCommand, CommandError
-from django.db import transaction
+from django.core.management.base import BaseCommand
 
 from core_api.models import AcaoAuditoria, EntidadeAuditoria, LogAuditoria
-from core_api.services.auditoria import registrar_acao
-from core_api.services.auth.exclusao_conta import descaracterizar_negocio
-from credenciais.models import Usuario
+from core_api.services.auth.exclusao_conta import reaplicar_exclusao
+from credenciais.models import ExclusaoTitular, Usuario
 
 
 def ids_do_log() -> set:
@@ -45,18 +46,12 @@ def ids_do_log() -> set:
     return ids
 
 
-def ids_do_arquivo(caminho) -> set:
-    """Uma linha por exclusão: `uuid;data`. Linhas inválidas são ignoradas."""
-    ids = set()
-    for linha in Path(caminho).read_text(encoding="utf-8").splitlines():
-        valor = linha.split(";", 1)[0].strip()
-        if not valor:
-            continue
-        try:
-            ids.add(uuid.UUID(valor))
-        except ValueError:
-            continue
-    return ids
+def ids_da_tabela() -> set:
+    return set(
+        ExclusaoTitular.objects.using("credenciais_db").values_list(
+            "usuario_id", flat=True
+        )
+    )
 
 
 class Command(BaseCommand):
@@ -64,22 +59,13 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument(
-            "--arquivo",
-            help="Arquivo de exclusões (padrão: EXCLUSOES_ARQUIVO do .env).",
-        )
-        parser.add_argument(
             "--simular",
             action="store_true",
             help="Só mostra o que seria apagado, sem apagar nada.",
         )
 
     def handle(self, *args, **opcoes):
-        ids = ids_do_log()
-        caminho = opcoes.get("arquivo") or getattr(settings, "EXCLUSOES_ARQUIVO", "")
-        if caminho:
-            if not Path(caminho).exists():
-                raise CommandError(f"Arquivo de exclusões não encontrado: {caminho}")
-            ids |= ids_do_arquivo(caminho)
+        ids = ids_da_tabela() | ids_do_log()
 
         voltaram = set(
             Usuario.objects.using("credenciais_db")
@@ -93,26 +79,10 @@ class Command(BaseCommand):
             )
             return
 
-        limpos = 0
-        for usuario_id in sorted(ids, key=str):
-            with (
-                transaction.atomic(using="default"),
-                transaction.atomic(using="credenciais_db"),
-            ):
-                negocio = descaracterizar_negocio(usuario_id)
-                if usuario_id in voltaram:
-                    Usuario.objects.using("credenciais_db").filter(
-                        id=usuario_id
-                    ).delete()
-                if usuario_id in voltaram or negocio:
-                    limpos += 1
-                    registrar_acao(
-                        None,
-                        AcaoAuditoria.EXCLUIDO,
-                        EntidadeAuditoria.USUARIO,
-                        usuario_id,
-                        campos=["reaplicado_apos_backup"],
-                    )
+        limpos = sum(
+            reaplicar_exclusao(usuario_id, usuario_id in voltaram)
+            for usuario_id in sorted(ids, key=str)
+        )
 
         self.stdout.write(
             f"Exclusões conhecidas: {len(ids)} · "

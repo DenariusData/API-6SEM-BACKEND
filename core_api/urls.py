@@ -30,6 +30,7 @@ from core_api.views import (
     responsaveis_view,
     sugerir_tipo_view,
     termos_admin_view,
+    termos_comprovante_view,
     termos_pendentes_view,
     tipos_documento_view,
     upload_document_view,
@@ -71,6 +72,11 @@ urlpatterns = [
     # TERMOS E CONSENTIMENTO (AKA-109)
     # =====================================================
     path("termos/", termos_admin_view, name="termos_admin"),
+    path(
+        "termos/comprovante/",
+        termos_comprovante_view,
+        name="termos_comprovante",
+    ),
     # AKA-113: incidente confirmado e aviso aos titulares (só admin).
     path("incidentes/", incidentes_view, name="incidentes"),
     path("auth/termos/", meus_termos_view, name="auth_termos"),

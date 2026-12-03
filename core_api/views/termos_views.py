@@ -3,6 +3,9 @@ Termos e consentimento (AKA-109).
 
     GET  /api/termos/                 todos os termos (só ADMINISTRADOR)
     POST /api/termos/                 cadastra um termo novo
+    GET  /api/termos/comprovante/?usuario_id=<uuid>[&termo_id=<n>]
+                                      histórico de respostas de um usuário, com
+                                      os hashes (só ADMINISTRADOR)
     GET  /api/auth/termos/            termos ativos com a resposta do usuário
     GET  /api/auth/termos-pendentes/  termos que o usuário ainda não respondeu
     POST /api/auth/termos/aceite/     {respostas: [{termo_id, aceito}]}
@@ -12,6 +15,7 @@ que resolvem a pendência). As regras ficam em services/termos.py.
 """
 
 import json
+import uuid
 
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
@@ -53,6 +57,28 @@ def termos_admin_view(request):
     except termos.DadosInvalidos as e:
         return _erro(str(e), 400, e.campo)
     return JsonResponse({"termo": termos.serializar(termo)}, status=201)
+
+
+@require_http_methods(["GET"])
+@require_role("ADMINISTRADOR")
+@sem_exigir_termos
+def termos_comprovante_view(request):
+    try:
+        usuario_id = uuid.UUID(request.GET.get("usuario_id", ""))
+    except ValueError:
+        return _erro("Informe o usuario_id (uuid).", 400, "usuario_id")
+    termo_id = request.GET.get("termo_id")
+    if termo_id is not None:
+        if not termo_id.isdigit():
+            return _erro("termo_id inválido.", 400, "termo_id")
+        termo_id = int(termo_id)
+    return JsonResponse(
+        {
+            "usuario_id": str(usuario_id),
+            "respostas": termos.comprovante(usuario_id, termo_id),
+        },
+        status=200,
+    )
 
 
 @require_http_methods(["GET"])

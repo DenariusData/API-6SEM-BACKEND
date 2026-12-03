@@ -239,6 +239,44 @@ sudo -u deploy .venv/bin/python manage.py reaplicar_exclusoes             # apag
 Cada titular apagado de novo vai para o log de auditoria. Rodar duas vezes não
 muda nada.
 
+### Backup próprio do registro de exclusões
+
+O registro de exclusões vive dentro do banco. Se o **servidor inteiro** for
+perdido (disco, VM), ele se perde junto, e um backup completo mais antigo traria
+de volta quem excluiu a conta depois dele. Por isso o registro tem um arquivo
+próprio: pequeno, só com uuid e data (sem dado pessoal), gerado com **mais
+frequência que o backup dos usuários** e guardado **fora do servidor do banco**.
+
+```bash
+cd /opt/akavision/backend
+sudo -u deploy .venv/bin/python manage.py exportar_exclusoes --arquivo /caminho/seguro/exclusoes-$(date +%F).csv
+```
+
+Para rodar todo dia, às 2h, no cron da VM (ajuste o destino para uma pasta que
+seja copiada para fora da VM):
+
+```bash
+0 2 * * * cd /opt/akavision/backend && .venv/bin/python manage.py exportar_exclusoes --arquivo /caminho/seguro/exclusoes-$(date +\%F).csv >> /var/log/akavision-exclusoes.log 2>&1
+```
+
+Se ninguém agendar e guardar esse arquivo fora da VM, o comando existe mas não
+protege nada.
+
+**Quando o banco inteiro foi perdido**, restaure os usuários, carregue o arquivo
+de exclusões mais recente e aplique:
+
+```bash
+# 1. restaure o dump dos usuários (banco novo: sem o -L)
+# 2. carregue o registro (só acrescenta, nunca remove nem altera)
+sudo -u deploy .venv/bin/python manage.py importar_exclusoes --arquivo /caminho/seguro/exclusoes-AAAA-MM-DD.csv
+# 3. apague de novo quem voltou com o backup e refaça a limpeza do banco de negócio
+sudo -u deploy .venv/bin/python manage.py reaplicar_exclusoes
+```
+
+Limite: quem excluiu a conta **depois** do último arquivo exportado ainda pode
+voltar. Por isso a frequência do arquivo define a janela de risco: diário deixa
+até 24 horas descobertas.
+
 ### Restaurar num banco novo e vazio
 
 Em um servidor novo não há tabela a proteger: restaure o dump inteiro, sem o

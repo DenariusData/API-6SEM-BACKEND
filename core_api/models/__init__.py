@@ -32,12 +32,19 @@ from core_api.models.taxonomia import (
     Subcategoria,
     TipoDocumento,
 )
-from core_api.models.termo import AceiteTermo, Termo
+from core_api.models.termo import (
+    AceiteTermo,
+    DocumentoTermos,
+    DocumentoTermosItem,
+    Termo,
+)
 
 __all__ = [
     "AbrangenciaIncidente",
     "IncidenteSeguranca",
     "AceiteTermo",
+    "DocumentoTermos",
+    "DocumentoTermosItem",
     "Termo",
     "IntegridadeArquivo",
     "Area",

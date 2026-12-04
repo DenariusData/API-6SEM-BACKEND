@@ -6,6 +6,9 @@ Termos e consentimento (AKA-109).
     GET  /api/termos/comprovante/?usuario_id=<uuid>[&termo_id=<n>]
                                       histórico de respostas de um usuário, com
                                       os hashes (só ADMINISTRADOR)
+    GET  /api/termos/documentos/      versões do documento de termos, com o
+                                      hash e os termos de cada uma (AKA-120,
+                                      só ADMINISTRADOR)
     GET  /api/auth/termos/            termos ativos com a resposta do usuário
     GET  /api/auth/termos-pendentes/  termos que o usuário ainda não respondeu
     POST /api/auth/termos/aceite/     {respostas: [{termo_id, aceito}]}
@@ -116,5 +119,15 @@ def aceite_termos_view(request):
             "pendentes": [termos.serializar(t) for t in restantes],
             "termos_pendentes": bool(restantes),
         },
+        status=200,
+    )
+
+
+@require_http_methods(["GET"])
+@require_role("ADMINISTRADOR")
+@sem_exigir_termos
+def termos_documentos_view(request):
+    return JsonResponse(
+        {"documentos": [termos.serializar_documento(d) for d in termos.documentos()]},
         status=200,
     )

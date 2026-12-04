@@ -31,6 +31,7 @@ from core_api.views import (
     sugerir_tipo_view,
     termos_admin_view,
     termos_comprovante_view,
+    termos_documentos_view,
     termos_pendentes_view,
     tipos_documento_view,
     upload_document_view,
@@ -76,6 +77,12 @@ urlpatterns = [
         "termos/comprovante/",
         termos_comprovante_view,
         name="termos_comprovante",
+    ),
+    # AKA-120: versões do documento de termos (só admin).
+    path(
+        "termos/documentos/",
+        termos_documentos_view,
+        name="termos_documentos",
     ),
     # AKA-113: incidente confirmado e aviso aos titulares (só admin).
     path("incidentes/", incidentes_view, name="incidentes"),

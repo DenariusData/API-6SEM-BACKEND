@@ -38,6 +38,7 @@ from core_api.views.termos_views import (
     meus_termos_view,
     termos_admin_view,
     termos_comprovante_view,
+    termos_documentos_view,
     termos_pendentes_view,
 )
 from core_api.views.validacao_views import (
@@ -55,6 +56,7 @@ __all__ = [
     "meus_termos_view",
     "termos_admin_view",
     "termos_comprovante_view",
+    "termos_documentos_view",
     "termos_pendentes_view",
     "user_detail_view",
     "login_view",

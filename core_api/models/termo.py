@@ -16,6 +16,17 @@ controlador):
 - Cada resposta guarda o hash do termo no momento (`hash_termo`), o hash do
   conjunto de termos em vigor (`hash_documento`) e o `lote_id` das respostas
   dadas juntas. O banco recusa alterar ou apagar uma resposta.
+
+Versões do documento (AKA-120, pedido do professor: "um hash para cada
+documento"):
+- DocumentoTermos: cada versão do documento inteiro, isto é, do conjunto de
+  termos em vigor, com o hash do conjunto e a data em que passou a valer.
+  Uma versão nova de qualquer termo gera uma versão nova do documento.
+- DocumentoTermosItem: quais versões de termo formavam aquele documento.
+- AceiteTermo.documento: a versão do documento que o usuário viu ao responder.
+  Assim a prova fica direta: no dia D, diante do documento de hash X (que tinha
+  estes termos), o usuário aceitou A e B e recusou C.
+Documento e itens são só de inclusão, também no banco.
 """
 
 import hashlib
@@ -99,6 +110,60 @@ class Termo(models.Model):
         return f"{self.titulo} v{self.versao}"
 
 
+class DocumentoTermos(models.Model):
+    hash = models.CharField(max_length=64, unique=True, editable=False)
+    vigente_desde = models.DateTimeField(auto_now_add=True)
+    criado_por_id = models.UUIDField(null=True, blank=True)
+    termos = models.ManyToManyField(
+        Termo, through="DocumentoTermosItem", related_name="documentos"
+    )
+
+    class Meta:
+        app_label = "core_api"
+        db_table = "documento_termos"
+        ordering = ["-vigente_desde", "-id"]
+        verbose_name = "Versão do documento de termos"
+        verbose_name_plural = "Versões do documento de termos"
+
+    def calcular_hash(self) -> str:
+        """Hash recalculado a partir dos termos que formam o documento."""
+        return calcular_hash_documento(
+            self.termos.values_list("hash_conteudo", flat=True)
+        )
+
+    def save(self, *args, **kwargs):
+        # Só inclusão: o documento que o usuário viu não pode mudar depois.
+        if self.pk is not None:
+            raise ValueError("Versão do documento não pode ser alterada.")
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return f"Documento {self.pk} ({self.hash[:12]})"
+
+
+class DocumentoTermosItem(models.Model):
+    documento = models.ForeignKey(
+        DocumentoTermos, on_delete=models.PROTECT, related_name="itens"
+    )
+    termo = models.ForeignKey(Termo, on_delete=models.PROTECT, related_name="+")
+
+    class Meta:
+        app_label = "core_api"
+        db_table = "documento_termos_item"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["documento", "termo"], name="documento_termos_item_unico"
+            )
+        ]
+        verbose_name = "Termo do documento"
+        verbose_name_plural = "Termos do documento"
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None:
+            raise ValueError("Termo do documento não pode ser alterado.")
+        super().save(*args, **kwargs)
+
+
 class AceiteTermo(models.Model):
     usuario_id = models.UUIDField()
     termo = models.ForeignKey(Termo, on_delete=models.PROTECT, related_name="aceites")
@@ -107,6 +172,15 @@ class AceiteTermo(models.Model):
     hash_termo = models.CharField(max_length=64, editable=False)
     hash_documento = models.CharField(max_length=64, editable=False)
     lote_id = models.UUIDField(default=uuid.uuid4, editable=False)
+    # Nulo só nas respostas antigas que não deu para ligar a um documento.
+    documento = models.ForeignKey(
+        DocumentoTermos,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        editable=False,
+        related_name="aceites",
+    )
     criado_em = models.DateTimeField(auto_now_add=True)
 
     class Meta:

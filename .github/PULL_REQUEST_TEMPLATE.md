@@ -31,6 +31,7 @@ Requisito: _(preenchido automaticamente)_
 
 <!-- Escreva antes de começar a codar e complete antes de pedir revisão. Uma linha por critério de aceite do card.
 Unidade no back = função Python com regra de negócio. Regras completas: https://github.com/DenariusData/API-6SEM#tests
+Integração no back = rota com banco, permissão ou vários serviços juntos. Regras completas: https://github.com/DenariusData/API-6SEM#integration-tests
 PR sem mudança de comportamento (docs, ci, chore): escreva "Não se aplica" e o motivo. -->
 
 | Critério de aceite | Unidade (arquivo → função) | Teste (arquivo → nome) | Tipo |
@@ -46,6 +47,14 @@ PR sem mudança de comportamento (docs, ci, chore): escreva "Não se aplica" e o
 - [ ] Vi cada teste novo falhar uma vez (quebrando o valor esperado ou o código)
 - [ ] `pytest tests/unit` passa localmente
 - [ ] Correção de bug: incluí um teste que falhava antes da correção
+
+## Checklist de testes de integração
+
+- [ ] Todo critério que depende de banco, rota ou permissão tem teste de integração no plano
+- [ ] O caminho certo, cada erro que o usuário vê e a regra por papel do fluxo têm teste
+- [ ] Os efeitos colaterais são conferidos (dado gravado, histórico, log), não só o status
+- [ ] Os testes de integração criam os próprios dados e só a IA (Ollama) está mockada
+- [ ] `pytest tests/integration` passa localmente (ou "Não se aplica" e o motivo)
 
 ## Checklist
 

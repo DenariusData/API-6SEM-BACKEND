@@ -66,8 +66,18 @@ def _ativos():
 
 
 def _com_ultima_resposta(qs, usuario_id):
-    """Anota a última resposta do usuário, quando foi dada e até quando vale."""
-    ultima = AceiteTermo.objects.filter(usuario_id=usuario_id, termo=OuterRef("pk"))
+    """Anota a última resposta do usuário, quando foi dada e até quando vale.
+
+    Folha nova (AKA-121): só conta resposta dada ao documento em vigor. Mudou
+    qualquer parte, o documento é outro (como uma folha de papel nova) e o
+    usuário responde de novo a todos os termos dele; as respostas aos
+    documentos anteriores continuam guardadas como prova, mas não valem mais."""
+    documento = documento_vigente()
+    ultima = AceiteTermo.objects.filter(
+        usuario_id=usuario_id,
+        termo=OuterRef("pk"),
+        documento_id=documento.pk if documento else None,
+    )
     um_dia = Value(timedelta(days=1), output_field=DurationField())
     return qs.annotate(
         ultima_resposta=Subquery(ultima.values("aceito")[:1]),
@@ -86,8 +96,8 @@ def _sem_resposta_valida():
 
 
 def pendentes(usuario_id):
-    """Termos ativos sem resposta válida: nunca respondidos na versão atual
-    ou com a última resposta vencida."""
+    """Termos ativos sem resposta válida: não respondidos no documento em
+    vigor ou com a última resposta vencida."""
     return _com_ultima_resposta(_ativos(), usuario_id).filter(_sem_resposta_valida())
 
 

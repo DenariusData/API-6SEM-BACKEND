@@ -277,3 +277,62 @@ class RespostasAntigasTests(DocumentoBase):
             self.rodar_migration()
 
         self.assertEqual({r.documento_id for r in AceiteTermo.objects.all()}, {None})
+
+
+class FolhaNovaTests(DocumentoBase):
+    """AKA-121: mudou qualquer parte, o documento é outro (uma folha nova) e o
+    usuário responde de novo a todos os termos dele."""
+
+    def pendentes_ids(self, token):
+        corpo = self.client.get(
+            "/api/auth/termos-pendentes/", **self.auth(token)
+        ).json()
+        return {t["id"] for t in corpo["termos"]}
+
+    def test_versao_nova_de_uma_parte_pede_todos_os_termos_de_novo(self):
+        token = self.login()["token"]
+        self.usar(token)
+        self.assertEqual(self.pendentes_ids(token), set())
+
+        self.cadastrar(self.token_admin(), titulo="Aviso de Privacidade", versao="9.0")
+
+        ativos = set(Termo.objects.filter(ativo=True).values_list("id", flat=True))
+        self.assertEqual(self.pendentes_ids(token), ativos)
+
+    def test_versao_nova_de_um_opcional_bloqueia_ate_aceitar_a_folha_nova(self):
+        token = self.login()["token"]
+        self.usar(token)
+        self.assertFalse(termos.tem_obrigatorio_pendente(self.eng["id"]))
+
+        self.cadastrar(
+            self.token_admin(),
+            titulo=self.opcional().titulo,
+            versao="9.0",
+            obrigatorio=False,
+        )
+
+        self.assertTrue(termos.tem_obrigatorio_pendente(self.eng["id"]))
+        self.aceitar_obrigatorios(token)
+        self.assertFalse(termos.tem_obrigatorio_pendente(self.eng["id"]))
+
+    def test_respostas_da_folha_antiga_continuam_guardadas(self):
+        token = self.login()["token"]
+        self.usar(token)
+        antigo = self.documento_atual()
+        antes = AceiteTermo.objects.filter(documento=antigo).count()
+
+        self.cadastrar(self.token_admin(), titulo="Aviso de Privacidade", versao="9.0")
+        self.usar(token)
+
+        self.assertEqual(AceiteTermo.objects.filter(documento=antigo).count(), antes)
+        self.assertTrue(
+            AceiteTermo.objects.filter(documento=self.documento_atual()).exists()
+        )
+
+    def test_resposta_sem_documento_nao_vale_e_pede_a_folha_atual(self):
+        token = self.login()["token"]
+        self.usar(token)
+        with sem_trava_de_prova():
+            AceiteTermo.objects.update(documento=None)
+
+        self.assertTrue(termos.tem_obrigatorio_pendente(self.eng["id"]))

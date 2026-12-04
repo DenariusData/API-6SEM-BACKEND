@@ -8,13 +8,50 @@ Termos e consentimento (AKA-109, LGPD art. 7º, I e art. 8º).
 - AceiteTermo: cada resposta do usuário (aceitou ou recusou/revogou), com a
   versão e a data. Nunca é editado: aceitar ou revogar grava uma linha nova,
   e vale a mais recente. Guarda só o id do usuário (banco de negócio).
+
+Prova de consentimento (AKA-109, LGPD art. 8º, §2º: o ônus da prova é do
+controlador):
+- Cada versão de termo tem um hash SHA-256 do seu conteúdo (`hash_conteudo`),
+  calculado ao cadastrar. O banco recusa alterar o conteúdo depois.
+- Cada resposta guarda o hash do termo no momento (`hash_termo`), o hash do
+  conjunto de termos em vigor (`hash_documento`) e o `lote_id` das respostas
+  dadas juntas. O banco recusa alterar ou apagar uma resposta.
 """
+
+import hashlib
+import json
+import uuid
 
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 VALIDADE_PADRAO_DIAS = 365
 VALIDADE_MAXIMA_DIAS = 3650
+
+
+def calcular_hash_termo(titulo, versao, texto, obrigatorio, validade_dias) -> str:
+    """SHA-256 do que o usuário consente: título, versão, texto e as regras
+    (obrigatório e validade). JSON com chaves ordenadas, para o mesmo conteúdo
+    dar sempre o mesmo hash."""
+    conteudo = json.dumps(
+        {
+            "titulo": titulo,
+            "versao": versao,
+            "texto": texto,
+            "obrigatorio": bool(obrigatorio),
+            "validade_dias": validade_dias,
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(conteudo.encode("utf-8")).hexdigest()
+
+
+def calcular_hash_documento(hashes) -> str:
+    """SHA-256 do conjunto de termos em vigor: junta os hashes de cada termo
+    em ordem, então qualquer termo novo ou trocado muda o hash do conjunto."""
+    return hashlib.sha256("\n".join(sorted(hashes)).encode("utf-8")).hexdigest()
 
 
 class Termo(models.Model):
@@ -27,6 +64,7 @@ class Termo(models.Model):
         validators=[MinValueValidator(1), MaxValueValidator(VALIDADE_MAXIMA_DIAS)],
     )
     ativo = models.BooleanField(default=True)
+    hash_conteudo = models.CharField(max_length=64, editable=False)
     criado_por_id = models.UUIDField(null=True, blank=True)
     criado_em = models.DateTimeField(auto_now_add=True)
 
@@ -37,6 +75,26 @@ class Termo(models.Model):
         verbose_name = "Termo"
         verbose_name_plural = "Termos"
 
+    def calcular_hash(self) -> str:
+        return calcular_hash_termo(
+            self.titulo,
+            self.versao,
+            self.texto,
+            self.obrigatorio,
+            self.validade_dias,
+        )
+
+    @property
+    def integro(self) -> bool:
+        """O conteúdo de hoje ainda dá o hash gravado no cadastro."""
+        return bool(self.hash_conteudo) and self.hash_conteudo == self.calcular_hash()
+
+    def save(self, *args, **kwargs):
+        # O hash é calculado no cadastro; depois o banco recusa mudar o conteúdo.
+        if self.pk is None:
+            self.hash_conteudo = self.calcular_hash()
+        super().save(*args, **kwargs)
+
     def __str__(self) -> str:
         return f"{self.titulo} v{self.versao}"
 
@@ -46,6 +104,9 @@ class AceiteTermo(models.Model):
     termo = models.ForeignKey(Termo, on_delete=models.PROTECT, related_name="aceites")
     versao = models.CharField(max_length=20)
     aceito = models.BooleanField()
+    hash_termo = models.CharField(max_length=64, editable=False)
+    hash_documento = models.CharField(max_length=64, editable=False)
+    lote_id = models.UUIDField(default=uuid.uuid4, editable=False)
     criado_em = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -66,6 +127,8 @@ class AceiteTermo(models.Model):
             raise ValueError(
                 "Aceite de termo não pode ser alterado; grave uma nova resposta."
             )
+        if not self.hash_termo:
+            self.hash_termo = self.termo.hash_conteudo
         super().save(*args, **kwargs)
 
     def __str__(self) -> str:

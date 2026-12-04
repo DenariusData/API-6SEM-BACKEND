@@ -290,6 +290,36 @@ tabela ao restaurar sobre um banco que já existe.
 Quem quiser voltar a usar o sistema depois de excluído faz um cadastro novo,
 com outro id: nada da conta antiga é recuperado.
 
+## Prova de consentimento dos termos (AKA-109)
+
+Cada versão de termo tem um hash SHA-256, e cada resposta do usuário guarda o
+hash do termo e do conjunto em vigor. O banco recusa alterar ou apagar uma
+resposta e alterar o conteúdo de um termo. O deploy já cobre a parte de
+instalação: o `migrate` do banco `default` cria as colunas, preenche os hashes
+dos termos e das respostas que já existem e cria os triggers (migrations
+`core_api/0019` e `0020`).
+
+Conferir que nada foi alterado, na VM do back:
+
+```bash
+cd /opt/akavision/backend
+sudo -u deploy .venv/bin/python manage.py verificar_termos
+```
+
+Imprime `Íntegro: N termos e M respostas conferidos` ou lista cada diferença e
+sai com erro. Pode ir no cron, junto com a verificação de integridade dos
+arquivos:
+
+```bash
+30 3 * * * cd /opt/akavision/backend && .venv/bin/python manage.py verificar_termos >> /var/log/akavision-termos.log 2>&1
+```
+
+O comprovante de um usuário (o que ele respondeu, quando e diante de qual hash)
+sai pelo administrador em `GET /api/termos/comprovante/?usuario_id=<uuid>`.
+
+O usuário do banco que a aplicação usa **não deve ser dono das tabelas**: o dono
+poderia desligar os triggers. O `TRUNCATE` não é bloqueado pelo trigger.
+
 ## Comandos úteis na VM
 
 ```bash

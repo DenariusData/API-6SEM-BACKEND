@@ -6,8 +6,10 @@ termo pendente fica ligado nestes testes (nos outros, o conftest desliga).
 
 import json
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 
+from django.db import connection
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
@@ -219,22 +221,43 @@ class CadastroTermoTests(TermosBase):
         self.assertEqual(resposta.json()["field"], "texto")
 
 
+@contextmanager
+def sem_trava_de_prova():
+    """Desliga, só dentro do bloco, os triggers que travam termos e respostas
+    (migration 0020). Os testes de validade precisam envelhecer respostas e
+    mudar a validade direto no banco, o que em produção o banco recusa.
+    session_replication_role = replica não dispara triggers e, ao contrário de
+    ALTER TABLE, funciona dentro da transação do TestCase."""
+    with connection.cursor() as cursor:
+        cursor.execute("SET session_replication_role = replica")
+    try:
+        yield
+    finally:
+        with connection.cursor() as cursor:
+            cursor.execute("SET session_replication_role = DEFAULT")
+
+
 class ValidadeTermoTests(TermosBase):
     """AKA-117: cada termo tem validade em dias; resposta vencida volta a ser
     pendência (obrigatório bloqueia, opcional só volta a aparecer)."""
 
     def passar_dias(self, dias):
         """Envelhece as respostas gravadas, como se tivessem `dias` de idade.
-        AceiteTermo é só de inclusão no save(); update() vai direto ao banco."""
-        AceiteTermo.objects.update(
-            criado_em=timezone.now() - timedelta(days=dias, minutes=1)
-        )
+        AceiteTermo é só de inclusão no save(); update() vai direto ao banco, onde
+        o trigger da migration 0020 recusa, então é desligado só aqui."""
+        with sem_trava_de_prova():
+            AceiteTermo.objects.update(
+                criado_em=timezone.now() - timedelta(days=dias, minutes=1)
+            )
 
     def preparar(self, validade_obrigatorio=365, validade_opcional=365):
-        Termo.objects.filter(obrigatorio=True).update(
-            validade_dias=validade_obrigatorio
-        )
-        Termo.objects.filter(obrigatorio=False).update(validade_dias=validade_opcional)
+        with sem_trava_de_prova():
+            Termo.objects.filter(obrigatorio=True).update(
+                validade_dias=validade_obrigatorio
+            )
+            Termo.objects.filter(obrigatorio=False).update(
+                validade_dias=validade_opcional
+            )
         token = self.login()["token"]
         self.aceitar_obrigatorios(token)
         self.responder(token, [{"termo_id": self.opcional().id, "aceito": True}])

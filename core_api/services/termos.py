@@ -11,8 +11,13 @@ Regras:
 - Opcional pode ser aceito, recusado e revogado depois, sem bloquear o acesso.
 - Toda resposta é uma linha nova em AceiteTermo (vale a mais recente) e vai
   para o log de auditoria. O cadastro de termo também.
+- Prova de consentimento: cada versão de termo tem um hash do conteúdo; cada
+  resposta guarda o hash do termo, o hash do conjunto em vigor e o lote das
+  respostas dadas juntas. `comprovante` mostra o histórico de um usuário e
+  `verificar_integridade` confere se nada foi alterado.
 """
 
+import uuid
 from datetime import timedelta
 
 from django.db import transaction
@@ -34,7 +39,11 @@ from core_api.models import (
     EntidadeAuditoria,
     Termo,
 )
-from core_api.models.termo import VALIDADE_MAXIMA_DIAS, VALIDADE_PADRAO_DIAS
+from core_api.models.termo import (
+    VALIDADE_MAXIMA_DIAS,
+    VALIDADE_PADRAO_DIAS,
+    calcular_hash_documento,
+)
 from core_api.services.auditoria import registrar_acao
 
 TITULO_MAXIMO = 150
@@ -119,6 +128,7 @@ def serializar(termo, com_resposta=False) -> dict:
         "obrigatorio": termo.obrigatorio,
         "validade_dias": termo.validade_dias,
         "ativo": termo.ativo,
+        "hash_conteudo": termo.hash_conteudo,
         "criado_em": termo.criado_em.isoformat(),
     }
     # Pendentes e "Meus dados" vêm anotados com a última resposta: o front
@@ -156,10 +166,20 @@ def responder(usuario_id, respostas) -> list:
             )
         validas.append((termo, aceito))
 
+    # O "documento" que o usuário viu é o conjunto de termos em vigor agora; as
+    # respostas desta tela entram no mesmo lote.
+    hash_documento = calcular_hash_documento(t.hash_conteudo for t in ativos.values())
+    lote_id = uuid.uuid4()
     with transaction.atomic():
         for termo, aceito in validas:
             AceiteTermo.objects.create(
-                usuario_id=usuario_id, termo=termo, versao=termo.versao, aceito=aceito
+                usuario_id=usuario_id,
+                termo=termo,
+                versao=termo.versao,
+                aceito=aceito,
+                hash_termo=termo.hash_conteudo,
+                hash_documento=hash_documento,
+                lote_id=lote_id,
             )
             registrar_acao(
                 usuario_id,
@@ -225,3 +245,56 @@ def cadastrar(admin_id, dados) -> Termo:
 def todos():
     """Para o administrador: todos os termos, vigentes primeiro."""
     return Termo.objects.order_by("-ativo", "titulo", "-criado_em")
+
+
+def comprovante(usuario_id, termo_id=None) -> list:
+    """Histórico de respostas de um usuário, da mais antiga para a mais nova,
+    para provar o que ele aceitou ou recusou, em que data e diante de qual
+    versão (hash). `integro` diz se o termo ainda tem o conteúdo que gerou o
+    hash gravado na resposta; `vigente` marca a resposta mais recente de cada
+    termo, contando todas as versões do mesmo título como o mesmo termo."""
+    respostas = AceiteTermo.objects.filter(usuario_id=usuario_id).select_related(
+        "termo"
+    )
+    if termo_id is not None:
+        respostas = respostas.filter(termo_id=termo_id)
+    respostas = list(respostas.order_by("criado_em", "id"))
+    mais_recente = {}
+    for resposta in respostas:
+        mais_recente[resposta.termo.titulo.casefold()] = resposta.id
+    return [
+        {
+            "termo_id": r.termo_id,
+            "titulo": r.termo.titulo,
+            "versao": r.versao,
+            "aceito": r.aceito,
+            "respondido_em": r.criado_em.isoformat(),
+            "hash_termo": r.hash_termo,
+            "hash_documento": r.hash_documento,
+            "lote_id": str(r.lote_id),
+            "vigente": mais_recente[r.termo.titulo.casefold()] == r.id,
+            "integro": r.termo.integro and r.hash_termo == r.termo.hash_conteudo,
+        }
+        for r in respostas
+    ]
+
+
+def verificar_integridade() -> list:
+    """Confere todos os termos e respostas e devolve os problemas encontrados
+    (lista vazia = nada foi alterado):
+    - termo cujo conteúdo de hoje não dá mais o hash gravado;
+    - resposta cujo hash não é o do termo a que ela aponta."""
+    problemas = []
+    for termo in Termo.objects.all():
+        if not termo.integro:
+            problemas.append(
+                f'Termo {termo.id} "{termo.titulo}" v{termo.versao}: o conteúdo '
+                "não bate com o hash gravado."
+            )
+    for resposta in AceiteTermo.objects.select_related("termo"):
+        if resposta.hash_termo != resposta.termo.hash_conteudo:
+            problemas.append(
+                f"Resposta {resposta.id} (usuário {resposta.usuario_id}): o hash "
+                f'não é o do termo "{resposta.termo.titulo}" v{resposta.versao}.'
+            )
+    return problemas

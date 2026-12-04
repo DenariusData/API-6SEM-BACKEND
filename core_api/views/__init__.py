@@ -45,6 +45,7 @@ from core_api.views.validacao_views import (
     devolver_documento_view,
 )
 from core_api.views.visualizacao_views import (
+    excerpt_highlight_view,
     pagina_documento_view,
     visualizar_documento_view,
 )
@@ -79,6 +80,7 @@ __all__ = [
     "idiomas_view",
     "responsaveis_view",
     "pagina_documento_view",
+    "excerpt_highlight_view",
     "visualizar_documento_view",
     "logs_auditoria_view",
     "exportar_logs_auditoria_view",

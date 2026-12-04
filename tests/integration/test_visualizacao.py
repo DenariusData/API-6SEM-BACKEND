@@ -21,6 +21,7 @@ from PIL import Image, ImageChops, ImageFont
 
 from core_api.models import (
     AcaoAcesso,
+    Chunk,
     Documento,
     LogAcesso,
     NivelSigilo,
@@ -383,3 +384,78 @@ class FormatoTestCase(VisualizacaoBase):
     def test_arquivo_sumiu_da_pasta_404(self):
         (self.pasta / "doc.pdf").unlink()
         self.assertEqual(self.visualizar(self.token_autor).status_code, 404)
+
+
+class ExcerptHighlightTestCase(VisualizacaoBase):
+    """AKA-71: retângulos do trecho na página, com a mesma permissão da página."""
+
+    EXCERPT_TEXT = "Pagina 1 - texto do documento"
+
+    def setUp(self):
+        super().setUp()
+        self.chunk = Chunk.objects.create(
+            documento=self.doc,
+            ordem=1,
+            pagina_inicio=1,
+            pagina_fim=1,
+            texto=self.EXCERPT_TEXT,
+        )
+
+    def highlight(self, token, excerpt_id, n=1, doc=None):
+        documento_id = (doc or self.doc).id
+        return self.get(
+            f"/api/documents/{documento_id}/paginas/{n}/highlight/"
+            f"?excerpt={excerpt_id}",
+            token,
+        )
+
+    def test_highlight_returns_the_rectangles_of_the_excerpt(self):
+        response = self.highlight(self.token_autor, self.chunk.id)
+
+        self.assertEqual(response.status_code, 200, response.content)
+        (rectangle,) = response.json()["rectangles"]
+        self.assertTrue(0 <= rectangle["x0"] < rectangle["x1"] <= 1)
+        self.assertTrue(0 <= rectangle["y0"] < rectangle["y1"] <= 1)
+        self.assertEqual(response["Cache-Control"], "no-store")
+
+    def test_page_without_the_excerpt_returns_no_rectangles(self):
+        response = self.highlight(self.token_autor, self.chunk.id, n=2)
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json(), {"rectangles": []})
+
+    def test_highlight_without_permission_is_403(self):
+        self.tornar_disponivel()
+        _, token, _ = _usuario(Papel.QUALIDADE)
+
+        response = self.highlight(token, self.chunk.id)
+
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn(self.EXCERPT_TEXT.encode(), response.content)
+
+    def test_highlight_without_token_is_401(self):
+        self.assertEqual(self.highlight(None, self.chunk.id).status_code, 401)
+
+    def test_highlight_of_an_excerpt_from_another_document_is_404(self):
+        _pdf(self.pasta / "outro.pdf")
+        outro, _ = _documento_valido(
+            identificador_codigo="OUTRO-1", arquivo_original_url="outro.pdf"
+        )
+        chunk_do_outro = Chunk.objects.create(
+            documento=outro, ordem=1, texto=self.EXCERPT_TEXT
+        )
+
+        response = self.highlight(self.token_autor, chunk_do_outro.id)
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_highlight_with_an_invalid_excerpt_id_is_404(self):
+        for excerpt_id in ("", "abc", "999999"):
+            with self.subTest(excerpt_id=excerpt_id):
+                response = self.highlight(self.token_autor, excerpt_id)
+                self.assertEqual(response.status_code, 404)
+
+    def test_highlight_of_a_page_out_of_range_is_404(self):
+        response = self.highlight(self.token_autor, self.chunk.id, n=9)
+
+        self.assertEqual(response.status_code, 404)

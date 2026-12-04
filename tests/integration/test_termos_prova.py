@@ -338,7 +338,9 @@ class VerificarIntegridadeTests(ProvaBase):
         self.usar(self.login()["token"])
 
         self.assertEqual(termos.verificar_integridade(), [])
-        self.assertIn("Íntegro: 3 termos e 3 respostas", self.rodar())
+        self.assertIn(
+            "Íntegro: 3 termos, 1 versões do documento e 3 respostas", self.rodar()
+        )
 
     def test_conteudo_de_termo_alterado_e_apontado(self):
         with sem_trava_de_prova():

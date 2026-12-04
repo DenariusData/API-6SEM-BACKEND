@@ -75,6 +75,8 @@ Padrão completo (tipos aceitos, exemplos e regras): [Project Guidelines no API-
 
 O modelo de testes unitários (o que é a unidade, o que testar, quando, quem confere, templates e mapa dos testes) está no [README do projeto](https://github.com/DenariusData/API-6SEM#tests). Aqui a unidade é a **função Python** com regra de negócio, chamada direto, com banco e IA mockados. Todo PR preenche o **Plano de testes** do template.
 
+O modelo de testes de integração (o que é integrado, quando, quem confere, checklist e mapa dos testes) está no [README do projeto](https://github.com/DenariusData/API-6SEM#integration-tests). Aqui a integração é a **rota com o PostgreSQL real** (os dois bancos do `docker-compose.yml`), com só a IA mockada. Guia passo a passo: [testes-integracao.md](https://github.com/DenariusData/API-6SEM/blob/develop/docs/testes/testes-integracao.md).
+
 | | Comando |
 |---|---|
 | Testes unitários (`tests/unit`) | `pytest tests/unit` |

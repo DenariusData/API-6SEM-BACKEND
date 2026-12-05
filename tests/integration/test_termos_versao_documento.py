@@ -234,6 +234,18 @@ class PublicarDocumentoTests(VersaoBase):
                 self.assertEqual(resposta.status_code, 400, resposta.content)
                 self.assertEqual(resposta.json()["field"], campo)
 
+    def test_a_mensagem_de_erro_nao_devolve_o_que_foi_digitado(self):
+        digitado = "<script>alert(1)</script>"
+        base = self.vigentes()
+
+        resposta = self.publicar(
+            self.token_admin(), [{**base[0], "titulo": digitado, "texto": " "}]
+        )
+
+        self.assertEqual(resposta.status_code, 400)
+        self.assertNotIn(digitado, resposta.content.decode())
+        self.assertIn("Cláusula 1", resposta.json()["detail"])
+
     def test_corpo_sem_lista_de_clausulas_e_recusado(self):
         resposta = self.client.post(
             "/api/termos/documentos/",

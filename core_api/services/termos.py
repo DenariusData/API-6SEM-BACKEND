@@ -311,23 +311,25 @@ def historico_do_usuario(usuario_id) -> list:
     return historico
 
 
-def _clausula_valida(dados) -> tuple:
+def _clausula_valida(dados, numero) -> tuple:
+    """Valida uma cláusula. As mensagens citam só a posição (`numero`), nunca o
+    que o administrador digitou, para o texto enviado não voltar na resposta."""
     if not isinstance(dados, dict):
-        raise DadosInvalidos("Cláusula inválida.", "clausulas")
+        raise DadosInvalidos(f"Cláusula {numero}: dados inválidos.", "clausulas")
     titulo = (dados.get("titulo") or "").strip()
     texto = (dados.get("texto") or "").strip()
     obrigatorio = dados.get("obrigatorio", True)
     validade = dados.get("validade_dias", VALIDADE_PADRAO_DIAS)
     if not titulo or len(titulo) > TITULO_MAXIMO:
         raise DadosInvalidos(
-            f"Informe o título de cada cláusula (até {TITULO_MAXIMO} caracteres).",
+            f"Cláusula {numero}: informe o título (até {TITULO_MAXIMO} caracteres).",
             "titulo",
         )
     if not texto:
-        raise DadosInvalidos(f'Informe o texto da cláusula "{titulo}".', "texto")
+        raise DadosInvalidos(f"Cláusula {numero}: informe o texto.", "texto")
     if not isinstance(obrigatorio, bool):
         raise DadosInvalidos(
-            f'Informe se a cláusula "{titulo}" é obrigatória.', "obrigatorio"
+            f"Cláusula {numero}: informe se é obrigatória.", "obrigatorio"
         )
     if (
         isinstance(validade, bool)
@@ -335,8 +337,8 @@ def _clausula_valida(dados) -> tuple:
         or not 1 <= validade <= VALIDADE_MAXIMA_DIAS
     ):
         raise DadosInvalidos(
-            f"Informe a validade em dias (de 1 a {VALIDADE_MAXIMA_DIAS}) "
-            f'da cláusula "{titulo}".',
+            f"Cláusula {numero}: informe a validade em dias "
+            f"(de 1 a {VALIDADE_MAXIMA_DIAS}).",
             "validade_dias",
         )
     return titulo, texto, obrigatorio, validade
@@ -355,7 +357,7 @@ def publicar_documento(admin_id, clausulas) -> DocumentoTermos:
         raise DadosInvalidos(
             f"O documento pode ter até {CLAUSULAS_MAXIMO} cláusulas.", "clausulas"
         )
-    validas = [_clausula_valida(c) for c in clausulas]
+    validas = [_clausula_valida(c, n) for n, c in enumerate(clausulas, start=1)]
     titulos = [titulo.casefold() for titulo, *_ in validas]
     if len(set(titulos)) != len(titulos):
         raise DadosInvalidos("Há cláusulas com o mesmo título.", "titulo")

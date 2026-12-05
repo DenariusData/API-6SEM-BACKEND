@@ -33,6 +33,8 @@ from django.views.decorators.http import require_http_methods
 from core_api.services import termos
 from core_api.utils.jwt_auth import require_auth, require_role, sem_exigir_termos
 
+CORPO_INVALIDO = "Dados de requisição inválidos."
+
 
 def _erro(detalhe, status, campo=None):
     corpo = {"detail": detalhe}
@@ -60,7 +62,7 @@ def termos_admin_view(request):
         )
     dados = _corpo(request)
     if dados is None:
-        return _erro("Dados de requisição inválidos.", 400)
+        return _erro(CORPO_INVALIDO, 400)
     try:
         termo = termos.cadastrar(request.auth_user["sub"], dados)
     except termos.DadosInvalidos as e:
@@ -115,7 +117,7 @@ def termos_pendentes_view(request):
 def aceite_termos_view(request):
     dados = _corpo(request)
     if dados is None:
-        return _erro("Dados de requisição inválidos.", 400)
+        return _erro(CORPO_INVALIDO, 400)
     try:
         restantes = termos.responder(request.auth_user["sub"], dados.get("respostas"))
     except termos.DadosInvalidos as e:
@@ -146,7 +148,7 @@ def termos_documentos_view(request):
         )
     dados = _corpo(request)
     if dados is None:
-        return _erro("Dados de requisição inválidos.", 400)
+        return _erro(CORPO_INVALIDO, 400)
     try:
         documento = termos.publicar_documento(
             request.auth_user["sub"], dados.get("clausulas")

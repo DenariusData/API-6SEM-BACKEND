@@ -28,6 +28,9 @@ quote-style = "double"
 DJANGO_SETTINGS_MODULE = "api.settings"
 pythonpath = ["."]
 testpaths = ["tests"]
+# Todo pytest mostra as linhas sem teste (coluna "Missing"), para o dev ver o
+# que falta antes do push. Para rodar sem cobertura: pytest --no-cov
+addopts = "--cov --cov-report=term-missing"
 
 [tool.coverage.run]
 source = ["core_api", "credenciais"]

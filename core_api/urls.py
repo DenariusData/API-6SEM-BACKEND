@@ -18,6 +18,7 @@ from core_api.views import (
     incidentes_view,
     login_view,
     logs_auditoria_view,
+    meu_historico_termos_view,
     meus_documentos_view,
     meus_termos_view,
     niveis_sigilo_view,
@@ -87,6 +88,12 @@ urlpatterns = [
     # AKA-113: incidente confirmado e aviso aos titulares (só admin).
     path("incidentes/", incidentes_view, name="incidentes"),
     path("auth/termos/", meus_termos_view, name="auth_termos"),
+    # Versões do documento que o usuário já respondeu (só leitura).
+    path(
+        "auth/termos/historico/",
+        meu_historico_termos_view,
+        name="auth_termos_historico",
+    ),
     path("auth/termos-pendentes/", termos_pendentes_view, name="auth_termos_pendentes"),
     path("auth/termos/aceite/", aceite_termos_view, name="auth_termos_aceite"),
     path(

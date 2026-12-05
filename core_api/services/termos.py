@@ -18,6 +18,11 @@ Regras:
 - Versões do documento (AKA-120): o conjunto de termos em vigor é gravado como
   uma versão do documento, com hash, data de vigência e os termos que o
   formam. Cada resposta aponta para a versão que o usuário viu.
+- Só o documento tem versão (1, 2, 3...). A versão que cada cláusula guarda
+  por dentro serve só ao hash e à prova; ninguém a digita nem a vê. Editar o
+  texto de uma cláusula é publicar uma nova versão do documento inteiro
+  (`publicar_documento`), e o usuário tem o histórico dos documentos que
+  respondeu, em leitura (`historico_do_usuario`).
 """
 
 import uuid
@@ -53,6 +58,7 @@ from core_api.services.auditoria import registrar_acao
 
 TITULO_MAXIMO = 150
 VERSAO_MAXIMA = 20
+CLAUSULAS_MAXIMO = 30
 
 
 class DadosInvalidos(ValueError):
@@ -184,25 +190,37 @@ def documento_vigente(criado_por_id=None):
     return documento
 
 
-def serializar_documento(documento) -> dict | None:
+def numeros_dos_documentos() -> dict:
+    """Número de cada versão do documento (1, 2, 3...), pela ordem em que foram
+    criadas. As versões só são incluídas, então o número nunca muda."""
+    ids = DocumentoTermos.objects.order_by("id").values_list("id", flat=True)
+    return {id_: n for n, id_ in enumerate(ids, start=1)}
+
+
+def _ordenar(termos_do_documento):
+    return sorted(
+        termos_do_documento, key=lambda t: (not t.obrigatorio, t.titulo.casefold())
+    )
+
+
+def serializar_documento(documento, numeros=None) -> dict | None:
     if documento is None:
         return None
-    termos_do_documento = sorted(
-        documento.termos.all(), key=lambda t: (not t.obrigatorio, t.titulo.casefold())
-    )
+    if numeros is None:
+        numeros = numeros_dos_documentos()
     return {
         "id": documento.id,
+        "numero": numeros.get(documento.id),
         "hash": documento.hash,
         "vigente_desde": documento.vigente_desde.isoformat(),
         "termos": [
             {
                 "id": t.id,
                 "titulo": t.titulo,
-                "versao": t.versao,
                 "obrigatorio": t.obrigatorio,
                 "hash": t.hash_conteudo,
             }
-            for t in termos_do_documento
+            for t in _ordenar(documento.termos.all())
         ],
     }
 
@@ -212,6 +230,186 @@ def documentos():
     return DocumentoTermos.objects.prefetch_related("termos").order_by(
         "-vigente_desde", "-id"
     )
+
+
+def _versao_interna() -> str:
+    """Versão interna de uma cláusula nova: o número da versão do documento
+    que ela inaugura. Quem cadastra não escolhe nem vê."""
+    return str(DocumentoTermos.objects.count() + 1)
+
+
+def historico_do_usuario(usuario_id) -> list:
+    """Versões do documento que o usuário já respondeu, da mais recente para a
+    mais antiga, cada uma com o texto de todas as cláusulas como ele viu e o
+    que respondeu em cada uma (`aceito` é True, False ou None quando aquela
+    cláusula não foi respondida). Só leitura: as versões nunca mudam."""
+    respostas = list(
+        AceiteTermo.objects.filter(usuario_id=usuario_id)
+        .select_related("termo", "documento")
+        .prefetch_related("documento__termos")
+        .order_by("criado_em", "id")
+    )
+    ativos = list(_ativos())
+    vigente_id = None
+    if ativos:
+        vigente_id = (
+            DocumentoTermos.objects.filter(
+                hash=calcular_hash_documento(t.hash_conteudo for t in ativos)
+            )
+            .values_list("id", flat=True)
+            .first()
+        )
+
+    por_documento = {}
+    for resposta in respostas:
+        por_documento.setdefault(resposta.documento_id, []).append(resposta)
+
+    numeros = numeros_dos_documentos()
+    historico = []
+    for documento_id, do_documento in por_documento.items():
+        documento = do_documento[0].documento
+        ultima = {}
+        for resposta in do_documento:
+            ultima[resposta.termo_id] = resposta
+        if documento is not None:
+            clausulas = _ordenar(documento.termos.all())
+        else:
+            # Respostas antigas que não deu para ligar a uma versão do documento.
+            clausulas = _ordenar([r.termo for r in ultima.values()])
+        historico.append(
+            {
+                "documento": (
+                    None
+                    if documento is None
+                    else {
+                        "id": documento.id,
+                        "numero": numeros.get(documento.id),
+                        "hash": documento.hash,
+                        "vigente_desde": documento.vigente_desde.isoformat(),
+                    }
+                ),
+                "vigente": documento_id is not None and documento_id == vigente_id,
+                "respondido_em": do_documento[-1].criado_em.isoformat(),
+                "clausulas": [
+                    {
+                        "termo_id": t.id,
+                        "titulo": t.titulo,
+                        "texto": t.texto,
+                        "obrigatorio": t.obrigatorio,
+                        "aceito": ultima[t.id].aceito if t.id in ultima else None,
+                        "respondido_em": (
+                            ultima[t.id].criado_em.isoformat()
+                            if t.id in ultima
+                            else None
+                        ),
+                    }
+                    for t in clausulas
+                ],
+            }
+        )
+    historico.sort(key=lambda h: h["respondido_em"], reverse=True)
+    return historico
+
+
+def _clausula_valida(dados) -> tuple:
+    if not isinstance(dados, dict):
+        raise DadosInvalidos("Cláusula inválida.", "clausulas")
+    titulo = (dados.get("titulo") or "").strip()
+    texto = (dados.get("texto") or "").strip()
+    obrigatorio = dados.get("obrigatorio", True)
+    validade = dados.get("validade_dias", VALIDADE_PADRAO_DIAS)
+    if not titulo or len(titulo) > TITULO_MAXIMO:
+        raise DadosInvalidos(
+            f"Informe o título de cada cláusula (até {TITULO_MAXIMO} caracteres).",
+            "titulo",
+        )
+    if not texto:
+        raise DadosInvalidos(f'Informe o texto da cláusula "{titulo}".', "texto")
+    if not isinstance(obrigatorio, bool):
+        raise DadosInvalidos(
+            f'Informe se a cláusula "{titulo}" é obrigatória.', "obrigatorio"
+        )
+    if (
+        isinstance(validade, bool)
+        or not isinstance(validade, int)
+        or not 1 <= validade <= VALIDADE_MAXIMA_DIAS
+    ):
+        raise DadosInvalidos(
+            f"Informe a validade em dias (de 1 a {VALIDADE_MAXIMA_DIAS}) "
+            f'da cláusula "{titulo}".',
+            "validade_dias",
+        )
+    return titulo, texto, obrigatorio, validade
+
+
+def publicar_documento(admin_id, clausulas) -> DocumentoTermos:
+    """Publica uma nova versão do documento inteiro: `clausulas` é a lista
+    completa [{titulo, texto, obrigatorio, validade_dias}] que passa a valer.
+    Cláusula igual à que já está em vigor é mantida; a que mudou ou é nova
+    vira um termo novo; a que ficou de fora deixa de valer. Ninguém edita uma
+    cláusula sozinha: qualquer mudança é uma versão nova do documento, que
+    todos os usuários respondem de novo."""
+    if not isinstance(clausulas, list) or not clausulas:
+        raise DadosInvalidos("Envie as cláusulas do documento.", "clausulas")
+    if len(clausulas) > CLAUSULAS_MAXIMO:
+        raise DadosInvalidos(
+            f"O documento pode ter até {CLAUSULAS_MAXIMO} cláusulas.", "clausulas"
+        )
+    validas = [_clausula_valida(c) for c in clausulas]
+    titulos = [titulo.casefold() for titulo, *_ in validas]
+    if len(set(titulos)) != len(titulos):
+        raise DadosInvalidos("Há cláusulas com o mesmo título.", "titulo")
+
+    with transaction.atomic():
+        em_vigor = {
+            t.titulo.casefold(): t
+            for t in Termo.objects.select_for_update().filter(ativo=True)
+        }
+        versao = _versao_interna()
+        mantidos, novos = [], []
+        for titulo, texto, obrigatorio, validade in validas:
+            atual = em_vigor.get(titulo.casefold())
+            if (
+                atual is not None
+                and atual.texto.strip() == texto
+                and atual.obrigatorio == obrigatorio
+                and atual.validade_dias == validade
+            ):
+                mantidos.append(atual)
+            else:
+                novos.append((titulo, texto, obrigatorio, validade))
+        removidos = [t for chave, t in em_vigor.items() if chave not in set(titulos)]
+        if not novos and not removidos:
+            raise DadosInvalidos(
+                "Nenhuma cláusula mudou: não há versão nova do documento a publicar.",
+                "clausulas",
+            )
+
+        for termo in removidos:
+            termo.ativo = False
+            termo.save(update_fields=["ativo"])
+            registrar_acao(
+                admin_id, AcaoAuditoria.ATUALIZADO, EntidadeAuditoria.TERMO, termo.id
+            )
+        for titulo, texto, obrigatorio, validade in novos:
+            anterior = em_vigor.get(titulo.casefold())
+            if anterior is not None:
+                anterior.ativo = False
+                anterior.save(update_fields=["ativo"])
+            termo = Termo.objects.create(
+                titulo=titulo,
+                texto=texto,
+                versao=versao,
+                obrigatorio=obrigatorio,
+                validade_dias=validade,
+                ativo=True,
+                criado_por_id=admin_id,
+            )
+            registrar_acao(
+                admin_id, AcaoAuditoria.CRIADO, EntidadeAuditoria.TERMO, termo.id
+            )
+        documento = documento_vigente(criado_por_id=admin_id)
+    return documento
 
 
 def responder(usuario_id, respostas) -> list:
@@ -270,7 +468,9 @@ def cadastrar(admin_id, dados) -> Termo:
         raise DadosInvalidos("Dados de requisição inválidos.")
     titulo = (dados.get("titulo") or "").strip()
     texto = (dados.get("texto") or "").strip()
-    versao = (dados.get("versao") or "").strip()
+    # A versão da cláusula é interna: sem ela, vale o número da versão do
+    # documento que este termo inaugura.
+    versao = (dados.get("versao") or "").strip() or _versao_interna()
     obrigatorio = dados.get("obrigatorio", True)
     validade = dados.get("validade_dias", VALIDADE_PADRAO_DIAS)
     if not titulo or len(titulo) > TITULO_MAXIMO:
@@ -279,7 +479,7 @@ def cadastrar(admin_id, dados) -> Termo:
         )
     if not texto:
         raise DadosInvalidos("Informe o texto do termo.", "texto")
-    if not versao or len(versao) > VERSAO_MAXIMA:
+    if len(versao) > VERSAO_MAXIMA:
         raise DadosInvalidos(
             f"Informe a versão (até {VERSAO_MAXIMA} caracteres).", "versao"
         )
@@ -340,6 +540,7 @@ def comprovante(usuario_id, termo_id=None) -> list:
     mais_recente = {}
     for resposta in respostas:
         mais_recente[resposta.termo.titulo.casefold()] = resposta.id
+    numeros = numeros_dos_documentos()
     return [
         {
             "termo_id": r.termo_id,
@@ -350,7 +551,7 @@ def comprovante(usuario_id, termo_id=None) -> list:
             "hash_termo": r.hash_termo,
             "hash_documento": r.hash_documento,
             "lote_id": str(r.lote_id),
-            "documento": serializar_documento(r.documento),
+            "documento": serializar_documento(r.documento, numeros),
             "vigente": mais_recente[r.termo.titulo.casefold()] == r.id,
             "integro": r.termo.integro and r.hash_termo == r.termo.hash_conteudo,
         }

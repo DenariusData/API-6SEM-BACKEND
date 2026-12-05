@@ -5,14 +5,15 @@ O SonarQube Cloud mostra a cobertura por arquivo e por linha; este script
 agrupa as linhas não cobertas por função, para o dev ver direto no resumo do
 CI quais funções ainda faltam testar.
 
-Uso (job sonarqube do CI, depois do pytest com --cov-report=xml):
-    python scripts/list_untested_functions.py coverage.xml origin/develop
+Uso (job sonarqube do CI, depois do pytest com --cov-report=xml): os arquivos
+alterados entram pela entrada padrão, um por linha.
+    git diff --name-only --diff-filter=AM origin/develop...HEAD -- '*.py' \
+        | python scripts/list_untested_functions.py coverage.xml
 
-É só um relatório: sempre termina com código 0.
+É só um relatório: não reprova o PR.
 """
 
 import ast
-import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -20,23 +21,9 @@ from pathlib import Path
 MODULE_LEVEL = "(module level)"
 
 
-def changed_python_files(base_ref):
-    """Arquivos .py adicionados ou modificados em relação à branch de destino."""
-    result = subprocess.run(
-        [
-            "git",
-            "diff",
-            "--name-only",
-            "--diff-filter=AM",
-            f"{base_ref}...HEAD",
-            "--",
-            "*.py",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return {line.strip() for line in result.stdout.splitlines() if line.strip()}
+def changed_files_from_stdin():
+    """Caminhos dos arquivos alterados no PR, um por linha (saída do git diff)."""
+    return {line.strip() for line in sys.stdin if line.strip()}
 
 
 def coverage_by_file(report_path, repo_root):
@@ -134,27 +121,27 @@ def untested_rows(path, lines, repo_root):
 
 
 def main():
-    if len(sys.argv) != 3:
-        print("Usage: list_untested_functions.py <coverage.xml> <base-ref>")
-        return 0
+    if len(sys.argv) != 2:
+        print("Usage: git diff --name-only ... | list_untested_functions.py <xml>")
+        return
 
-    report_path, base_ref = sys.argv[1], sys.argv[2]
+    report_path = sys.argv[1]
     repo_root = Path.cwd().resolve()
 
     print("## Untested functions in the files changed by this PR\n")
     if not Path(report_path).is_file():
         print(f"Coverage report `{report_path}` not found.")
-        return 0
+        return
 
     coverage = coverage_by_file(report_path, repo_root)
-    changed = changed_python_files(base_ref)
+    changed = changed_files_from_stdin()
     rows = []
     for path in sorted(changed & coverage.keys()):
         rows.extend(untested_rows(path, coverage[path], repo_root))
 
     if not rows:
         print("Every line of the changed files that counts for coverage is tested.")
-        return 0
+        return
 
     print("| File | Function | Lines without a test | Line numbers |")
     print("|---|---|---|---|")
@@ -165,8 +152,7 @@ def main():
         " permission or handles an error) needs a test. Code with no logic"
         " does not: say so in a PR comment."
     )
-    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()

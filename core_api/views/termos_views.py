@@ -7,9 +7,15 @@ Termos e consentimento (AKA-109).
                                       histórico de respostas de um usuário, com
                                       os hashes (só ADMINISTRADOR)
     GET  /api/termos/documentos/      versões do documento de termos, com o
-                                      hash e os termos de cada uma (AKA-120,
-                                      só ADMINISTRADOR)
+                                      número, o hash e as cláusulas de cada
+                                      uma (AKA-120, só ADMINISTRADOR)
+    POST /api/termos/documentos/      {clausulas: [{titulo, texto, obrigatorio,
+                                      validade_dias}]} publica uma versão nova
+                                      do documento inteiro (só ADMINISTRADOR)
     GET  /api/auth/termos/            termos ativos com a resposta do usuário
+    GET  /api/auth/termos/historico/  versões do documento que o usuário já
+                                      respondeu, em leitura, com o texto de
+                                      cada cláusula e a resposta dele
     GET  /api/auth/termos-pendentes/  termos que o usuário ainda não respondeu
     POST /api/auth/termos/aceite/     {respostas: [{termo_id, aceito}]}
 
@@ -26,6 +32,8 @@ from django.views.decorators.http import require_http_methods
 
 from core_api.services import termos
 from core_api.utils.jwt_auth import require_auth, require_role, sem_exigir_termos
+
+CORPO_INVALIDO = "Dados de requisição inválidos."
 
 
 def _erro(detalhe, status, campo=None):
@@ -54,7 +62,7 @@ def termos_admin_view(request):
         )
     dados = _corpo(request)
     if dados is None:
-        return _erro("Dados de requisição inválidos.", 400)
+        return _erro(CORPO_INVALIDO, 400)
     try:
         termo = termos.cadastrar(request.auth_user["sub"], dados)
     except termos.DadosInvalidos as e:
@@ -109,7 +117,7 @@ def termos_pendentes_view(request):
 def aceite_termos_view(request):
     dados = _corpo(request)
     if dados is None:
-        return _erro("Dados de requisição inválidos.", 400)
+        return _erro(CORPO_INVALIDO, 400)
     try:
         restantes = termos.responder(request.auth_user["sub"], dados.get("respostas"))
     except termos.DadosInvalidos as e:
@@ -123,11 +131,40 @@ def aceite_termos_view(request):
     )
 
 
-@require_http_methods(["GET"])
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
 @require_role("ADMINISTRADOR")
 @sem_exigir_termos
 def termos_documentos_view(request):
+    if request.method == "GET":
+        numeros = termos.numeros_dos_documentos()
+        return JsonResponse(
+            {
+                "documentos": [
+                    termos.serializar_documento(d, numeros) for d in termos.documentos()
+                ]
+            },
+            status=200,
+        )
+    dados = _corpo(request)
+    if dados is None:
+        return _erro(CORPO_INVALIDO, 400)
+    try:
+        documento = termos.publicar_documento(
+            request.auth_user["sub"], dados.get("clausulas")
+        )
+    except termos.DadosInvalidos as e:
+        return _erro(str(e), 400, e.campo)
     return JsonResponse(
-        {"documentos": [termos.serializar_documento(d) for d in termos.documentos()]},
+        {"documento": termos.serializar_documento(documento)}, status=201
+    )
+
+
+@require_http_methods(["GET"])
+@require_auth
+@sem_exigir_termos
+def meu_historico_termos_view(request):
+    return JsonResponse(
+        {"documentos": termos.historico_do_usuario(request.auth_user["sub"])},
         status=200,
     )

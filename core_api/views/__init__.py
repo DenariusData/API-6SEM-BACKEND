@@ -35,6 +35,7 @@ from core_api.views.pergunta_views import (
 )
 from core_api.views.termos_views import (
     aceite_termos_view,
+    meu_historico_termos_view,
     meus_termos_view,
     termos_admin_view,
     termos_comprovante_view,
@@ -53,6 +54,7 @@ from core_api.views.visualizacao_views import (
 __all__ = [
     "incidentes_view",
     "aceite_termos_view",
+    "meu_historico_termos_view",
     "meus_termos_view",
     "termos_admin_view",
     "termos_comprovante_view",

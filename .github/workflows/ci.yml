@@ -133,6 +133,16 @@ jobs:
           pytest tests --cov --cov-report=term
           --cov-report=xml:coverage.xml --junitxml=test-results.xml
 
+      # Resumo do CI: funções dos arquivos alterados no PR que ainda têm linha
+      # sem teste. É só um relatório, não reprova o PR.
+      - name: List untested functions changed in this PR
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git diff --name-only --diff-filter=AM "origin/$BASE_REF...HEAD" -- '*.py' \
+            | python scripts/list_untested_functions.py coverage.xml >> "$GITHUB_STEP_SUMMARY"
+
       # Roda mesmo com teste falhando, para a falha também ficar no histórico.
       - name: SonarQube Cloud scan
         if: ${{ !cancelled() && env.SONAR_TOKEN != '' }}

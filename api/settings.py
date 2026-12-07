@@ -15,6 +15,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from core_api.utils.idiomas import ler_idiomas
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -173,9 +175,11 @@ USE_I18N = True
 
 USE_TZ = True
 
-# Idiomas aceitos pela API de perguntas / RAG (D14 / S2-48)
-IDIOMAS_ACEITOS = ["pt-BR", "en"]
-IDIOMA_PADRAO = "pt-BR"
+# Idiomas aceitos pela API de perguntas / RAG (D14 / S2-48), lidos do .env
+# para incluir outro sem mexer no código (AKA-68): IDIOMAS_ACEITOS=pt-BR,en,es
+IDIOMAS_ACEITOS, IDIOMA_PADRAO = ler_idiomas(
+    os.getenv("IDIOMAS_ACEITOS"), os.getenv("IDIOMA_PADRAO", "pt-BR")
+)
 
 # Processamento para a IA depois da aprovação (AKA-62): extrai o texto, gera
 # os trechos e os embeddings numa thread, sem segurar a resposta do aprovar.

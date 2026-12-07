@@ -52,8 +52,9 @@ def pergunta_view(request):
             status=400,
         )
 
-    idiomas_aceitos = getattr(settings, "IDIOMAS_ACEITOS", ["pt-BR", "en"])
-    idioma_padrao = getattr(settings, "IDIOMA_PADRAO", "pt-BR")
+    # AKA-68: os idiomas vêm da configuração (.env), não do código
+    idiomas_aceitos = settings.IDIOMAS_ACEITOS
+    idioma_padrao = settings.IDIOMA_PADRAO
 
     idioma = data.get("idioma")
     if idioma is None:
@@ -87,3 +88,15 @@ def pergunta_view(request):
     )
 
     return JsonResponse({"pergunta": pergunta, **resultado}, status=200)
+
+
+@require_http_methods(["GET"])
+@require_auth
+def idiomas_pergunta_view(request):
+    """
+    Idiomas que a tela de pergunta pode oferecer, lidos da configuração (AKA-68).
+    GET /api/perguntas/idiomas/  ->  {"idiomas": ["pt-BR", "en"], "padrao": "pt-BR"}
+    """
+    return JsonResponse(
+        {"idiomas": list(settings.IDIOMAS_ACEITOS), "padrao": settings.IDIOMA_PADRAO}
+    )

@@ -77,8 +77,19 @@ OPCOES_LLM = {"temperature": 0, "num_ctx": 4096}
 
 
 def montar_prompt_sistema(idioma="pt-BR"):
-    """Monta o prompt do sistema para o idioma escolhido."""
-    return PROMPTS_SISTEMA.get(idioma, PROMPTS_SISTEMA["pt-BR"])
+    """Monta o prompt do sistema para o idioma escolhido.
+
+    AKA-68: um idioma incluído só na configuração (.env) não tem prompt próprio;
+    usa o prompt em inglês pedindo a resposta no idioma do código.
+    """
+    idioma = idioma or "pt-BR"
+    if idioma in PROMPTS_SISTEMA:
+        return PROMPTS_SISTEMA[idioma]
+    return PROMPTS_SISTEMA["en"].replace(
+        REGRAS_IDIOMA["en"],
+        f"Answer always in the language whose code is {idioma}, "
+        "even if the excerpts or question are in another language.",
+    )
 
 
 PROMPT_SISTEMA = montar_prompt_sistema("pt-BR")

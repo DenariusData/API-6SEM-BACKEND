@@ -14,6 +14,7 @@ from core_api.views import (
     devolver_documento_view,
     exportar_dados_view,
     exportar_logs_auditoria_view,
+    idiomas_pergunta_view,
     idiomas_view,
     incidentes_view,
     login_view,
@@ -126,6 +127,11 @@ urlpatterns = [
         "perguntas/",
         pergunta_view,
         name="pergunta",
+    ),
+    path(
+        "perguntas/idiomas/",
+        idiomas_pergunta_view,
+        name="pergunta_idiomas",
     ),
     # =====================================================
     # OPÇÕES DO FORMULÁRIO DE UPLOAD

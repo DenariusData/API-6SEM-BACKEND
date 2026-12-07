@@ -31,6 +31,7 @@ from core_api.views.opcoes_upload_views import (
     tipos_documento_view,
 )
 from core_api.views.pergunta_views import (
+    idiomas_pergunta_view,
     pergunta_view,
 )
 from core_api.views.termos_views import (
@@ -69,6 +70,7 @@ __all__ = [
     "reenviar_confirmacao_view",
     "upload_document_view",
     "reenviar_documento_view",
+    "idiomas_pergunta_view",
     "pergunta_view",
     "aprovar_documento_view",
     "devolver_documento_view",

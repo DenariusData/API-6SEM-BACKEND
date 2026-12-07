@@ -80,7 +80,23 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
       - name: Run integration tests
-        run: pytest tests/integration --cov --cov-report=term
+        run: >-
+          pytest tests/integration --cov --cov-report=term
+          --junitxml=integration-results.xml
+
+      # Comenta no card do Jira o resultado de cada caso de teste (CT-01,
+      # CT-02...): o caso vem do nome do teste (test_ct01_...) e o card, da
+      # branch ou do título do PR. É só um relatório: não reprova o PR.
+      - name: Report test cases to Jira
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          JIRA_BASE_URL: ${{ secrets.JIRA_BASE_URL }}
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          BRANCH: ${{ github.head_ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python scripts/report_test_cases_to_jira.py integration-results.xml
 
   # Guarda o histórico de resultados e cobertura no SonarQube Cloud.
   # Roda as duas suítes (unit + integration) com cobertura, para que linha

@@ -13,12 +13,15 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
 from core_api.services.rag.pergunta import ErroIA, responder_pergunta
+from core_api.services.rag.question_language import detect_question_language
 from core_api.services.rag.registro import registrar_pergunta
 from core_api.utils.jwt_auth import require_auth
 
 logger = logging.getLogger(__name__)
 
 TAMANHO_MAXIMO_PERGUNTA = 1000
+# Valor do campo "idioma" que pede para identificar o idioma da pergunta (AKA-67).
+AUTOMATIC_LANGUAGE = "auto"
 
 
 @csrf_exempt
@@ -27,7 +30,8 @@ TAMANHO_MAXIMO_PERGUNTA = 1000
 def pergunta_view(request):
     """
     Endpoint da tela de pergunta.
-    POST /api/perguntas/  {"pergunta": "...", "idioma": "pt-BR" | "en"}
+    POST /api/perguntas/  {"pergunta": "...", "idioma": "pt-BR" | "en" | "auto"}
+    Com "auto", a resposta vem no idioma da pergunta (AKA-67).
     """
     try:
         data = json.loads(request.body.decode("utf-8"))
@@ -58,8 +62,11 @@ def pergunta_view(request):
     idioma = data.get("idioma")
     if idioma is None:
         idioma = idioma_padrao
+    elif idioma == AUTOMATIC_LANGUAGE:
+        idioma = detect_question_language(pergunta, default=idioma_padrao)
     elif idioma not in idiomas_aceitos:
-        detalhe = f"Idioma inválido. Idiomas aceitos: {', '.join(idiomas_aceitos)}."
+        aceitos = ", ".join([*idiomas_aceitos, AUTOMATIC_LANGUAGE])
+        detalhe = f"Idioma inválido. Idiomas aceitos: {aceitos}."
         return JsonResponse({"detail": detalhe}, status=400)
 
     try:
